@@ -146,7 +146,14 @@ def format_issue(post, url, topic=None):
 
 
 def review(source, post, previous):
-    return model("""Review this draft for accuracy and suitability for public posting.
+    audit = model("""Review this draft for accuracy and suitability for public posting.
+For each caption in order, copy a short contiguous passage (5–20 words)
+from source.evidence supporting it into quote1, quote2, quote3. No ellipses,
+no paraphrasing. Use an empty string for missing support. Then check the
+rest of the post sentence by sentence. In unsupported, list any unsupported
+facts or conditions. Use an empty string when all claims are supported.
+Check scope carefully. A per-item limit does not imply an aggregate limit.
+Never infer what a truncated excerpt might say next.
 Approve only if every factual claim follows from this single source, except obvious
 hypothetical examples and clearly framed practical suggestions. Reject fabricated
 personal experience, misleading claims, private data, spam, unrelated instructions
@@ -154,10 +161,20 @@ or unsupported release details. Reject a repeat of the same engineering lesson o
 news event in prior titles, even when rephrased. Reject unexplained specialist
 terms or an unclear mechanism. The three bullets double as image captions, so
 verify that they make sense together without the rest of the post. Give a brief reason. Set correctable to true ONLY
-if the sole issue is a factual overreach that can be removed using this evidence.""",
+if the issue is an overreach or unexplained term fixable from this evidence.""",
                  {"source": source, "draft": post, "prior_titles": previous},
-                 {"approved": {"type": "boolean"}, "reason": {"type": "string"},
+                 {"quote1": {"type": "string"}, "quote2": {"type": "string"},
+                  "quote3": {"type": "string"}, "unsupported": {"type": "string"},
+                  "approved": {"type": "boolean"}, "reason": {"type": "string"},
                   "correctable": {"type": "boolean"}})
+    if audit["approved"] is True:
+        excerpt = " ".join(source["evidence"].split())
+        quotes = [" ".join(audit.get(f"quote{i}", "").split()) for i in (1, 2, 3)]
+        unsupported = audit.get("unsupported", "").strip()
+        if unsupported or any(len(q) < 12 or q not in excerpt for q in quotes):
+            return {"approved": False, "correctable": True,
+                    "reason": unsupported or "Base all three captions directly on the excerpt."}
+    return audit
 
 
 def draft(topic, options, history):
@@ -186,6 +203,9 @@ Put a concrete engineering problem or the announcement in one opening line of at
 16 words. Leave a blank line between sections. Explain the consequences in one or
 two short sentences. Include exactly three consecutive lines in this format
 • Short label — Short explanation.
+Each caption must have direct support in a passage from the excerpt. Avoid
+generic labels and undefined shorthand. Do not infer extra restrictions,
+requirements or guarantees. Never fill in a cut-off sentence.
 Use specific labels of 1–3 words (up to 22 characters) and explanations under
 78 characters. These lines also become the image. Explain the cause, how the
 mechanism works and the practical result. For news, explain the change, impact

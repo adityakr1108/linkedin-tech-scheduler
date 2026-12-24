@@ -18,6 +18,10 @@ POST = ("An example of a retried request with a stable key. " * 10).strip() + (
     "\n• Identity — Reuse its key for the same operation."
     "\n• Result — Return the previous result.")
 OPTIONS = sources.candidates("knowledge", MON, [])
+AUDIT = {"approved": True, "unsupported": "",
+         "quote1": "the server may already have committed the operation",
+         "quote2": "same ID and same parameters",
+         "quote3": "return an equivalent response without repeating the mutation"}
 
 
 def result(data):
@@ -155,7 +159,7 @@ class TestPublishing(TestCase):
 
     def test_preview_never_posts(self):
         self.api.side_effect = [{"sub": "member123"}, result({"index": 0, "post": POST}),
-                                result({"approved": True})]
+                                result(AUDIT)]
         app.preview(MON, "knowledge")
         self.assertEqual([c.args[0] for c in self.api.call_args_list],
                          [app.LINKEDIN + "userinfo", app.GROQ, app.GROQ])
@@ -184,9 +188,15 @@ class TestPublishing(TestCase):
             with self.assertRaises(RuntimeError):
                 app.draft("knowledge", OPTIONS, [])
 
+    def test_review_requires_caption_evidence_and_no_unsupported_claims(self):
+        for bad in (dict(AUDIT, quote2="This sentence was invented by the model."),
+                    dict(AUDIT, quote1=""), dict(AUDIT, unsupported="Unstated total limit")):
+            self.api.side_effect = [result(bad)]
+            self.assertFalse(app.review(OPTIONS[0], POST, [])["approved"])
+
     def test_retry_uses_one_source_and_still_reviews(self):
         self.api.side_effect = [result({"index": 1, "post": "Too short"}),
-                                result({"index": 0, "post": POST}), result({"approved": True})]
+                                result({"index": 0, "post": POST}), result(AUDIT)]
         source, post = app.draft("news", [dict(OPTIONS[0], title="Other"), OPTIONS[0]], [])
         self.assertEqual(source, OPTIONS[0])
         self.assertIn(POST, post)
@@ -212,12 +222,12 @@ class TestPublishing(TestCase):
             app.draft("news", OPTIONS, [])
         self.assertEqual(self.api.call_count, 4)
         self.api.side_effect = parts + [result({"index": 0, "post": POST + " Revised."}),
-                                        result({"approved": True})]
+                                        result(AUDIT)]
         self.assertIn("Revised.", app.draft("news", OPTIONS, [])[1])
 
     def test_plain_text_before_review(self):
         body = POST + " **Review** your `key`."
-        self.api.side_effect = [result({"index": 0, "post": body}), result({"approved": True})]
+        self.api.side_effect = [result({"index": 0, "post": body}), result(AUDIT)]
         _, post = app.draft("news", OPTIONS, [])
         self.assertIn("Review your key.", post)
         self.assertNotIn("**", post)
