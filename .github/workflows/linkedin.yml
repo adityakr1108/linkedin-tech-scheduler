@@ -1,0 +1,56 @@
+name: LinkedIn tech posts
+on:
+  schedule:
+    # IST is UTC+05:30 throughout the year.
+    - cron: '30 3 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: Preview only (never publishes)
+        type: choice
+        options: [knowledge, news]
+        required: true
+        default: knowledge
+
+concurrency:
+  group: linkedin-personal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest -v
+      - name: Check sources, generate preview and identify LinkedIn profile
+        env:
+          TOPIC: ${{ inputs.topic }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
+        run: python3 scheduler.py preview "$TOPIC"
+
+  publish:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.PUBLISH_AS != '' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write # Reserve the date in history.json before sending to LinkedIn.
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest -v
+      - name: Publish one verified post
+        env:
+          PUBLISH_AS: ${{ vars.PUBLISH_AS }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scheduler.py publish
