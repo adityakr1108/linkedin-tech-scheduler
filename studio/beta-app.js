@@ -2,6 +2,7 @@ import {typeName,typeHint,typeOptions} from './post-types.js';
 import {openSchedule} from './schedule-ui.js';
 import {defaults} from './plan.js';
 import {drawVisual,snapshot} from './visual.js';
+import {composeMarkup,setupComposer} from './member-composer.js';
 import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,FlaskConical,Menu,Clock3} from 'lucide';
 
 const $=id=>document.getElementById(id);
@@ -206,6 +207,7 @@ function practiceEdit(index){
   if(index!==undefined)listen('practiceDelete',()=>{practiceDrafts.splice(index,1);panel.close();practice()});
 }
 function modal(title,body){
+  panel.className='';
   panel.innerHTML='<div class="toolbar"><h2>'+title+'</h2><button aria-label="Close" id="close">'+icon(X)+'</button></div>'+body+'<div id="feedback" role="alert"></div>';
   if(!panel.open)panel.showModal();
   $('close').onclick=()=>{if(!busy)panel.close()};
@@ -224,18 +226,13 @@ function edit(day,writer=false){
       (row.status!=='published'?'<p>Check your LinkedIn profile before making another post.</p>':''));
     return;
   }
-  modal(row?'Edit draft':'New post','<div class="compose"><div><div class="composeSchedule"><label>Plan for<input id="date" type="date" value="'+day+'"></label>'+
-    '<label>Post type<select id="kind">'+typeOptions()+'</select></label></div>'+
-    '<details><summary>'+icon(Sparkles)+' AI writer</summary><p>Cloudflare AI uses the selected type and the details below. Paste the facts here. Links are not opened.</p>'+
-    '<label>Topic &amp; source notes<textarea id="notes" rows="3" maxlength="2900"></textarea></label>'+
-    '<label>Your perspective (optional)<input id="perspective" maxlength="240" placeholder="A team lead writing to new managers"></label>'+btn('write','Generate draft',Sparkles)+'</details>'+
-    '<label>Post text<textarea id="body" rows="9" maxlength="2900" placeholder="What would you like to share?">'+esc(row?.body)+'</textarea></label>'+
-    '<label>Image<select id="mode"><option value="auto">Auto graphic</option><option value="cover">Headline cover</option><option value="none">Text only</option></select></label></div>'+
-    '<section class="preview"><div class="by"><b class="avatar">'+initials()+'</b><div><strong>'+esc(user)+'</strong><small>'+icon(Globe)+' Public · LinkedIn</small></div></div><div id="copy" class="copy"></div><canvas id="image" aria-label="Post graphic"></canvas></section></div>'+
-    '<footer>'+(row?btn('remove','Delete',Trash2,'danger'):'')+btn('save','Save draft',Check)+btn('review','Review post',ArrowRight,'primary')+'</footer>');
+  modal(row?'Edit draft':'New post',composeMarkup(row,day,user,initials(),writer)+
+    '<footer class="member-compose-footer">'+(row?btn('remove','Delete',Trash2,'danger'):'')+
+    btn('save','Save draft',Check)+btn('review','Review post',ArrowRight,'primary')+'</footer>');
+  panel.classList.add('member-composer');
+  panel.querySelector('.member-compose-footer').prepend($('feedback'));
   $('mode').value=row?.mode||'auto';
   $('kind').value=row?.topic||defaultType;
-  if(writer)panel.querySelector('details').open=true;
   function draw(){
     $('notes').placeholder=typeHint($('kind').value);
     const value=$('body').value.trim(),mode=$('mode').value;
@@ -243,14 +240,14 @@ function edit(day,writer=false){
     const image=$('image');image.hidden=!value||mode==='none';
     if(!image.hidden)drawVisual(image,value,$('kind').value,mode,user);
   }
-  $('body').oninput=draw;$('mode').onchange=draw;$('kind').onchange=draw;draw();
+  $('mode').onchange=draw;$('kind').onchange=draw;setupComposer(panel,draw);
   listen('write',async()=>{
     if($('body').value&&!confirm('Replace the editor text with a new draft?'))return;
     $('feedback').textContent='Writing…';
     const topic=$('kind').value,notes=$('notes').value,perspective=$('perspective').value,original=$('body').value;
-    const result=await call('write',{notes,perspective,topic});
+    const result=await call('write',{notes,perspective,topic,style:$('writingStyle').value});
     if(topic!==$('kind').value||notes!==$('notes').value||perspective!==$('perspective').value||original!==$('body').value){note('Your inputs changed. Generate a fresh draft.');return}
-    $('body').value=result.body;draw();$('feedback').textContent='Check the facts and source before sharing.';
+    $('body').value=result.body;$('body').dispatchEvent(new Event('input'));$('feedback').textContent='Check the facts and source before sharing.';
   });
   if(row)listen('remove',async()=>{
     if(!confirm('Delete this draft?'))return;

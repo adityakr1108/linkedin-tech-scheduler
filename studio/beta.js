@@ -1,7 +1,7 @@
 import {owner,allow,random,error,json} from './auth.js';
 import {publish} from './beta-publish.js';
 import {complete} from './writer.js';
-import {instructions,formatPost} from './post.js';
+import {instructions,formatPost,styles} from './post.js';
 import {validType} from './post-types.js';
 
 const root='https://studio.adityakr1108.tech/beta', callback=root+'/callback';
@@ -158,13 +158,14 @@ async function memberAction(env,s,action,data){
   }
   if(data.topic!==undefined&&!validType(data.topic))return error('Choose a valid post type.');
   if(action==='write'){
+    if(data.style!==undefined&&!styles.some(([key])=>key===data.style))return error('Choose a valid writing style.');
     if(data.perspective!==undefined&&(typeof data.perspective!=='string'||data.perspective.length>240))return error('Use up to 240 characters for your perspective.');
     if(typeof data.notes!=='string'||data.notes.trim().length<20||data.notes.length>2900)
       return error('Add 20–2900 characters of source notes.');
     if(!await allow(db,'beta-write:'+s.member,hour,8)||!await allow(db,'beta-ai',hour,60))
       return error('Writing limit reached. You can still write manually.',429);
     const url=data.notes.match(/https:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,;]+$/,'');
-    const text=await complete(env.AI,instructions('auto',data.topic),{notes:data.notes,perspective:data.perspective});
+    const text=await complete(env.AI,instructions(data.style||'auto',data.topic),{notes:data.notes,perspective:data.perspective});
     if(text==='SKIP'||/https?:\/\/|www\./i.test(text))return error('Add more facts or an example and try again.',422);
     const body=formatPost(text)+(url?'\n\nSource: '+url:'');
     if(body.length>2900)return error('Shorten the notes and try again.');
