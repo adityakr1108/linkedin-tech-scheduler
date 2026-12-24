@@ -23,8 +23,8 @@ REVIEW = "https://adityakr1108.tech/api/linkedin-review"
 
 
 class DraftDeclined(RuntimeError):
-    def __init__(self, url):
-        super().__init__("AI review declined the draft. Skipping.")
+    def __init__(self, url, reason="AI review declined the draft. Skipping."):
+        super().__init__(reason)
         self.url = url
 
 
@@ -195,7 +195,8 @@ def draft(topic, options, history):
             "Choose one consequential new AI model, developer tool or platform change. "
             "Lead with the named product and the announced change. Never open with an "
             "anecdote, imagined audit, incident, survey, customer or outage. "
-            "Prefer a concrete release. Name the publisher, what changed and what an "
+            "Prefer a concrete release that can be explained without specialist "
+            "abbreviations. Name the publisher, what changed and what an "
             "engineer could check or try. Limit facts to what is explicitly stated in "
             "the excerpt. Present operational advice as questions or suggestions. "
             "Skip marketing, rumors and repeated stories.")
@@ -242,15 +243,16 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
         feedback = issue or audit["reason"][:400]
         print("Redrafting once from the same source:", issue or "unsupported detail")
         retry = model(instructions + "\nRewrite with the review feedback in mind. "
-                      "Omit unsupported details. Aim for 130 words.",
+                      "Omit unsupported details. Remove specialist abbreviations "
+                      "completely, including from captions. Aim for 130 words.",
                       {"sources": [evidence(source)], "feedback": feedback, "recent_titles": previous},
                       {"index": {"type": "integer"}, "post": {"type": "string"}})
         if retry["index"] != 0:
-            raise RuntimeError("No suitable replacement draft. Skipping.")
+            raise DraftDeclined(source["url"], "No suitable replacement draft. Skipping.")
         post = prepare_post(topic, retry["post"])
         issue = format_issue(post, source["url"], topic)
         if issue:
-            raise RuntimeError(f"Replacement draft rejected ({issue}). Skipping.")
+            raise DraftDeclined(source["url"], f"Replacement draft rejected ({issue}). Skipping.")
         audit = review(evidence(source), post, previous)
     if audit["approved"] is not True:
         summary("Review declined", audit["reason"][:400])

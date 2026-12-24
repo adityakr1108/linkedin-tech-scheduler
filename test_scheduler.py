@@ -219,6 +219,15 @@ class TestPublishing(TestCase):
                 app.draft("knowledge", OPTIONS, [])
             self.assertEqual(self.api.call_count, 2)
 
+    def test_unexplained_news_retry_tries_another_source(self):
+        other = dict(OPTIONS[0], url="https://example.org/news", title="Other story")
+        bad = result({"index": 0, "post": POST + " SCCM"})
+        self.api.side_effect = [bad, bad, result({"index": 0, "post": POST}), result(AUDIT)]
+        with patch("scheduler.time.sleep"):
+            source, _ = app.reviewed_draft("news", [other, OPTIONS[0]], [])
+        self.assertEqual(source, OPTIONS[0])
+        self.assertEqual(self.api.call_count, 4)
+
     def test_revision_requires_fresh_approval(self):
         parts = [result({"index": 0, "post": POST}),
                  result({"approved": False, "correctable": True, "reason": "unsupported detail"})]
