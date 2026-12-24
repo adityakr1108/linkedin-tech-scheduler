@@ -37,7 +37,13 @@ export function plainPost(input){
   return result.join('\n');
 }
 export function formatPost(input){
-  const lines=plainPost(input).trim().split('\n');
+  let lines=plainPost(input).trim().split('\n');
+  // Give a prose routine a scannable list when the writer supplied separate actions.
+  const action=/^(?:(?:First|Next|Then|Finally),?\s+)?(?:Start|Reserve|Allocate|Schedule|Set aside|Practice|Review|Build|Block|Plan)\b/i;
+  if(!lines.some(line=>listItem.test(line.trim()))&&lines.filter(line=>action.test(line.trim())).length>=3){
+    lines=lines.map(line=>action.test(line.trim())?'• '+line.trim():line);
+  }
+  lines=lines.join('\n').replace(/\n(?:\s*\n)+(?=• )/g,'\n').split('\n');
   const blocks=[];
   let inList=false;
   for(let line of lines){
@@ -88,6 +94,7 @@ export function instructions(style,topic='knowledge'){
     'Choose an opening and structure that fit the intended message. Keep the opening concise. Avoid hype and labels like Hook, Takeaway or Conclusion.',
     ['knowledge','howto','career'].includes(topic)?guidance:'Explain unfamiliar terms when needed. Keep the voice and structure appropriate to the selected type and the user’s content.',
     layout[0]==='brief'?'':'Usually aim for 95–145 words, adapting to the topic and explicit length preferences.',layout[2],
+    'Design the text for the LinkedIn feed. Use a concise opening, generous paragraph breaks and a clear takeaway. For practical advice or a routine, group related actions into 2–4 short, descriptive sections or bullet lines with a concrete action in each. Keep each item easy to scan and avoid long unbroken paragraphs. Use a closing question only when it adds value.',
     'Write in a natural, human voice suited to the inferred audience and topic. Synthesize the notes into a polished post with a clear through-line, preserving the user’s useful details. Rewrite in your own words unless the user explicitly asks to preserve wording. Use varied sentences and short paragraphs. Avoid repeating the hook, stock phrases and redundant lists. Use plain Unicode bullets when useful. Separate paragraphs with a blank line. Use up to two relevant hashtags when appropriate. Output plain text for LinkedIn. Never use Markdown bold, headings, tables, code fences or escaped formatting. Express schedules as simple readable lines. Avoid introductory commentary.'
   ].join(' ');
 }

@@ -19,6 +19,16 @@ test('invalid graphics are discarded and malformed JSON is not published',async(
   await assert.rejects(writeStory(async()=>'{broken',{},'',{}),/Invalid draft/);
   assert.deepEqual(await writeStory(async()=>'SKIP',{},'',{}),{body:'SKIP',visual:null});
 });
+test('routine graphics support four distinct activities',()=>{
+  const schedule={kind:'schedule',title:'Interview prep week',steps:[
+    {label:'Coding',detail:'Two focused practice sessions.'},
+    {label:'Projects',detail:'Build a backend feature.'},
+    {label:'Feedback',detail:'Review mock interview notes.'},
+    {label:'Design mock',detail:'Explain a design with a peer.'}
+  ]};
+  assert.deepEqual(validStory(schedule),schedule);
+  assert.equal(validStory({...schedule,kind:'flow'}),null);
+});
 test('older cache drafts get a contextual comparison',()=>{
   const plan=fallbackStory('Redis caching reduces reads.\n\nA shorter TTL refreshes data more often.','knowledge');
   assert.equal(plan.kind,'comparison');

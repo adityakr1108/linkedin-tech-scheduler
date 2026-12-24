@@ -39,3 +39,7 @@ test('preserves ordinary pipes and links in prose',()=>{
   assert.equal(plainPost('Use a | b in the example.'),'Use a | b in the example.');
   assert.equal(plainPost('Read [the guide](https://example.com/a).'),'Read the guide (https://example.com/a).');
 });
+test('makes a prose interview routine easier to scan',()=>{
+  const text='Interview prep takes time.\n\nStart with coding practice.\n\nReserve evenings for projects.\n\nAllocate time for feedback.\n\nFinally, schedule a mock.';
+  assert.match(formatPost(text),/• Start with coding practice\.\n• Reserve evenings for projects\.\n• Allocate time for feedback\.\n• Finally, schedule a mock\./);
+});

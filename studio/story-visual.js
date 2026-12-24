@@ -62,6 +62,40 @@ export function drawStory(canvas,story,topic,author){
   text((author||'Aditya Kumar').toUpperCase(),1138,71,21,white,700,'right');
   stroke([[60,105],[1140,105]],line,2);
   wrap(story.title,60,174,1080,49,white,700,2);
+  if(story.kind==='schedule'){
+    const count=story.steps.length;
+    for(let i=0;i<count;i++){
+      const wide=count===3&&i===2;
+      const x=60+(i%2)*552,y=270+Math.floor(i/2)*184;
+      const w=wide?1080:528,h=count===2?300:164;
+      box(x,y,w,h,22,panel,line);
+      box(x+20,y+20,42,42,12,'#382b28');
+      const mark=story.steps[i].label.toLowerCase();
+      const path=points=>stroke(points.map(([a,b])=>[x+a,y+b]),accent,2.7);
+      if(/cod|algorithm|program/.test(mark)){
+        path([[34,34],[28,41],[34,48]]);path([[48,34],[54,41],[48,48]]);path([[44,32],[38,50]]);
+      }else if(/feedback|review|reflect|behavior/.test(mark)){
+        path([[29,33],[53,33],[53,46],[39,46],[33,51],[33,46],[29,46],[29,33]]);
+        path([[34,38],[48,38]]);path([[34,42],[44,42]]);
+      }else if(/mock|time|interview/.test(mark)){
+        c.beginPath();c.arc(x+41,y+41,11,0,Math.PI*2);c.strokeStyle=accent;c.lineWidth=2.7;c.stroke();
+        path([[41,34],[41,41],[47,44]]);
+      }else if(/project|build|design|system/.test(mark)){
+        path([[29,37],[41,31],[53,37],[41,43],[29,37]]);
+        path([[29,42],[41,48],[53,42]]);path([[29,47],[41,53],[53,47]]);
+      }else{
+        path([[30,34],[52,34],[52,50],[30,50],[30,34]]);path([[30,40],[52,40]]);
+      }
+      text('0'+(i+1),x+w-20,y+43,20,accent,700,'right');
+      wrap(story.steps[i].label,x+78,y+48,w-145,28,white,700,1);
+      wrap(story.steps[i].detail,x+22,y+99,w-44,23,muted,500,count===2?5:2);
+    }
+    stroke([[60,667],[1140,667]],line,2);
+    text('Studio',60,716,25,white,700);
+    text('ROUTINE AT A GLANCE',1140,716,20,muted,700,'right');
+    canvas.setAttribute('aria-label',[story.title,...story.steps.map(s=>s.label+': '+s.detail)].join('. '));
+    return;
+  }
   const n=story.steps.length, gap=story.kind==='comparison'?24:48;
   const w=(1080-gap*(n-1))/n, y=310, h=315;
   const glyph=(label,x,cy,index)=>{
