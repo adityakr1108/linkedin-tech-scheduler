@@ -123,3 +123,56 @@ footer .danger{margin-right:auto}
 #notice{position:fixed;bottom:23px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;border-radius:12px;padding:13px 23px;width:max-content;max-width:94%}
 @media(max-width:960px){.layout{grid-template-columns:minmax(0,1fr)}.grid button{height:85px}}
 @media(max-width:700px){.compose{grid-template-columns:1fr}.brand small{display:none}.bar{align-items:start;flex-direction:column}.wrap{padding-top:25px}.grid button{height:62px;text-align:center;padding:6px 1px}.grid span{font-size:0;width:7px;height:7px;padding:0;background:var(--warm);margin:auto}.grid .published{background:#218a54}.toolbar{padding:15px 10px}.toolbar h2{font-size:16px}.toolbar button{padding:7px}.layout{gap:15px}dialog{padding:15px}footer{gap:7px}footer button{padding:10px}.brand{font-size:22px}header nav a{font-size:13px}.grid>strong{font-size:11px} }
+
+/* Member calendar */
+body:has(.member-calendar){background:#f6f5f2}
+body:has(.member-calendar) header{background:#fff}
+body:has(.member-calendar) header>div,.member-calendar{width:min(92%,1440px)}
+.member-calendar{padding:38px 0 52px}
+.member-calendar .bar{align-items:end;margin-bottom:26px;gap:20px}
+.cal-eyebrow{display:flex;align-items:center;gap:7px;color:#8a4b38;font-size:11px;font-weight:730;letter-spacing:.12em}
+.cal-eyebrow svg{width:15px;height:15px}
+.member-calendar h1{margin:8px 0 4px;font-size:clamp(34px,3.4vw,52px)}
+.member-calendar .bar p{font-size:15px;margin:0}
+.member-calendar .plan-actions{display:flex;gap:9px;flex-wrap:wrap}
+.member-calendar .layout{grid-template-columns:minmax(0,1fr) minmax(245px,290px);gap:18px}
+.member-calendar .paper{border-radius:16px;border:1px solid #dfddd8;box-shadow:0 3px 12px #29201808}
+.member-calendar .toolbar{padding:18px 20px}
+.member-calendar .toolbar h2{font-size:21px}
+.member-calendar .toolbar button{min-height:36px;border-radius:9px}
+.member-calendar .grid>strong{background:#f6f5f2;padding:9px 0;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+.member-calendar .grid button{height:clamp(76px,7vw,100px);padding:8px 9px;align-content:start;justify-items:start;gap:3px}
+.member-calendar .grid>i{background:#f8f7f5}
+.member-calendar .grid b{width:26px;height:26px;font-size:12px;color:#42454b}
+.member-calendar .grid .today b{background:var(--warm);color:#18191d;font-weight:750}
+.member-calendar .grid span{width:100%;height:auto;font-size:11px;margin:0;padding:4px 6px;border-left:2px solid #d18768;background:#faf0e9;color:#754430;text-align:left;line-height:1.3}
+.member-calendar .grid span em{display:block;font-size:10px;font-style:normal;font-weight:700}
+.member-calendar .grid .published{background:#e4f3e9;color:#17623c;border-color:#278451}
+.member-calendar .cal-legend{display:flex;gap:17px;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--edge);color:#696c74;font-size:11px}
+.cal-legend span{display:flex;align-items:center;gap:5px}
+.cal-legend i{width:8px;height:8px;border-radius:50%;background:#cf9678}
+.cal-legend span:nth-child(2) i{background:var(--warm)}
+.cal-legend span:nth-child(3) i{background:#278451}
+.member-calendar .agenda-head{padding:20px 18px 16px}
+.member-calendar .agenda-head h2{margin-top:6px;padding:0;font-size:20px}
+.member-calendar .agenda-head .cal-eyebrow{margin-bottom:7px}
+.member-calendar .agenda-head small{font-size:12px}
+.member-calendar .empty{padding:30px 17px 24px;background:#fbfaf8}
+.member-calendar .empty p{font-size:13px;line-height:1.5;margin:6px 0 0}
+.member-calendar .empty svg{width:25px;height:25px;color:#c35b3d}
+.member-calendar .row{padding:14px 17px;border-radius:0}
+.member-calendar .row strong{font-size:14px;line-height:1.4}
+@media(max-width:960px){
+  .member-calendar .layout{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:700px){
+  .member-calendar{padding:22px 0 30px}
+  .member-calendar .bar{align-items:start;gap:14px;margin-bottom:18px}
+  .member-calendar .toolbar{padding:12px}
+  .member-calendar .toolbar h2{font-size:17px}
+  .member-calendar .grid button{height:54px;padding:4px 2px;justify-items:center;gap:2px}
+  .member-calendar .grid span{display:block;width:6px;height:6px;border:0;border-radius:50%;font-size:0;padding:0;margin:0;background:var(--warm)}
+  .member-calendar .grid span em{display:none}
+  .member-calendar .grid .published{background:#278451}
+  .member-calendar .cal-legend{padding:10px 12px;gap:12px}
+}

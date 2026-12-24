@@ -2,7 +2,7 @@ import {typeName,typeHint,typeOptions} from './post-types.js';
 import {openSchedule} from './schedule-ui.js';
 import {defaults} from './plan.js';
 import {drawVisual,snapshot} from './visual.js';
-import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send} from 'lucide';
+import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3} from 'lucide';
 
 const $=id=>document.getElementById(id);
 const app=$('app'), panel=$('panel'), notice=$('notice');
@@ -92,15 +92,15 @@ async function calendar(target=month){
     const day=dateKey(start),post=posts.find(p=>p.day===day);
     const rule=!plan.paused&&Date.parse(day+'T'+String(plan.hour).padStart(2,'0')+':00:00+05:30')>Date.now()&&plan.days[start.getDay()];
     cells+=day.startsWith(month)?'<button data-day="'+day+'" aria-label="'+esc(pretty(day)+' '+(post?.body||'New draft'))+'" class="'+(day===today?'today':'')+'"><b>'+start.getDate()+'</b>'+
-      (post?'<span class="'+post.status+'">'+esc(post.body)+'</span>':rule?'<span>Planned · '+typeName(rule.topic)+'</span>':'')+'</button>':'<i></i>';
+      (post?'<span class="'+post.status+'"><em>'+status[post.status]+'</em>'+esc(post.body.split('\n')[0])+'</span>':rule?'<span class="planned"><em>Planned</em>'+typeName(rule.topic)+'</span>':'')+'</button>':'<i></i>';
     start.setDate(start.getDate()+1);
   }
   const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+typeName(p.topic)+' · '+status[p.status]+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
-  shell('<section class="wrap"><div class="bar"><div><h1>My calendar<span>.</span></h1><p>Dates are for planning. You choose when to publish.</p></div>'+
+  shell('<section class="wrap member-calendar"><div class="bar"><div><div class="cal-eyebrow">'+icon(CalendarDays)+' MEMBER WORKSPACE</div><h1>My calendar<span>.</span></h1><p>Plan, review and publish your LinkedIn posts.</p></div>'+
     '<div class="plan-actions">'+btn('planner',plan.paused?'Scheduler · Off':'Scheduler',CalendarDays)+btn('create','New post',Plus,'primary')+'</div>'+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
     btn('today','Today')+'<button id="prev" aria-label="Previous month">'+icon(ChevronLeft)+'</button><button id="next" aria-label="Next month">'+icon(ChevronRight)+'</button></nav></div>'+
-    '<div class="grid">'+cells+'</div></section><section class="paper agenda"><h2>This month <small>'+posts.length+'</small></h2>'+
-    (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Pick a day to start a draft.</p></div>')+'</section></div></section>',
+    '<div class="grid">'+cells+'</div><div class="cal-legend"><span><i></i> Planned</span><span><i></i> Draft</span><span><i></i> Published</span></div></section><section class="paper agenda"><div class="agenda-head"><div class="cal-eyebrow">'+icon(Layers3)+' MONTHLY AGENDA</div><h2>This month <small>'+posts.length+'</small></h2></div>'+
+    (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Choose a date on the calendar or create your first draft.</p></div>')+'</section></div></section>',
     '<button id="account" aria-label="Account"><b class="avatar">'+initials()+'</b>'+esc(user)+'</button>');
   const move=delta=>{const d=new Date(month+'-01T12:00:00');d.setMonth(d.getMonth()+delta);return calendar(dateKey(d).slice(0,7))};
   listen('prev',()=>move(-1));listen('next',()=>move(1));listen('today',()=>calendar(today.slice(0,7)));
