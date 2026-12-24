@@ -2,6 +2,10 @@
 
 ## Private member beta
 
+Use **Members → Manage** in the owner workspace to change access. **Revoke access** signs the member out everywhere and blocks future sign-ins, including attempts with a fresh invitation. **Restore access** allows a new LinkedIn sign-in and keeps the existing calendar. **Remove member** requires typing `REMOVE` and permanently deletes the membership, sessions, directory entry, drafts and Studio publishing records. The person needs an unused invitation to rejoin. These controls do not change posts on LinkedIn or cancel requests already sent to LinkedIn.
+
+Before upgrading an existing database without `beta_members.revoked_at`, apply `studio/beta-access-migration.sql` once. Fresh installations include the column in `studio/beta.sql`.
+
 Open [Members](https://studio.adityakr1108.tech/beta/members) after signing in as owner to see who joined, how many invitations remain valid, session status, latest sign-in and Studio activity in IST, and confirmed post counts. Refresh to update. A valid session does not indicate that a browser tab is open. Activity timestamps update at most once a minute. Names are encrypted separately from tokens after the member accepts the sign-in notice. The owner directory excludes draft text, access tokens and LinkedIn identifiers. For older installations, reapply the idempotent `studio/beta.sql` before deploying the directory.
 
 Sign in at [the owner workspace](https://studio.adityakr1108.tech) and select **Members → Invite a member**. Create one private invitation per person. A link admits the first new LinkedIn account that completes sign-in and expires after 24 hours. Anyone with the link can redeem it. Returning members can use [the member sign-in page](https://studio.adityakr1108.tech/beta).

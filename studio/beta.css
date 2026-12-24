@@ -85,7 +85,7 @@ footer{justify-content:flex-end;margin-top:22px;flex-wrap:wrap}
 footer .danger{margin-right:auto}
 #feedback:not(:empty){margin-top:14px}
 .directory .invite{display:inline-flex;align-items:center;gap:6px;padding:11px 16px;background:var(--warm);border-radius:10px;font-weight:650;font-size:14px;color:var(--ink);text-decoration:none}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:20px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:20px}
 .stats section{padding:20px 24px}
 .stats small{font-size:14px}
 .stats strong{display:block;font-size:34px;letter-spacing:-.04em}
@@ -96,6 +96,20 @@ footer .danger{margin-right:auto}
 .directory thead{background:#fcfbfa;color:var(--grey);font-size:13px}
 .session{display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;color:#545767;background:#f1f1f4;padding:4px 10px;border-radius:20px}
 .session.live{color:#13633c;background:#def7e9}
+.session.revoked{color:#a62d21;background:#ffebe6}
+.directory .manage{padding:8px 13px;font-size:13px}
+.memberIdentity{padding:15px 17px;background:#f7f6f4;border-radius:12px;overflow-wrap:anywhere;margin-bottom:14px}
+.memberIdentity small{display:block;margin-top:3px}
+.accessActions .danger{border:none;padding-inline:4px}
+.destructive{color:white;background:#b5281a;border-color:transparent}
+.destructive:hover{background:#982117}
+.destructive:disabled{cursor:not-allowed}
+#notice{overflow-wrap:anywhere}
+@media(max-width:600px){
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .accessActions .danger{width:100%;order:1}
+  .accessActions button{flex-grow:1}
+}
 .directory-help{font-size:13px;margin-top:19px}
 @media(max-width:950px){
   .directory table,.directory tbody,.directory tr,.directory th{display:block}

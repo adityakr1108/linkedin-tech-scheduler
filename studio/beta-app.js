@@ -24,6 +24,10 @@ function note(text){
 async function call(action,data={}){
   const r=await fetch('/beta/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,tag})});
   const result=await r.json();
+  if(!__OWNER_TOOLS__&&r.status===401&&tag){
+    tag='';user='';posts=[];panel.close();panel.replaceChildren();login();
+    throw Error('Your session has ended. Sign in again to continue.');
+  }
   if(!r.ok)throw Object.assign(Error(result.error||'Please try again.'),{status:r.status});
   return result;
 }
@@ -44,15 +48,15 @@ function privacy(){
     '<p>Aditya Kumar operates this private beta. By connecting, you agree to use it only for your own LinkedIn profile and content you have the right to share.</p>'+
     '<h2>When you sign in</h2><p>LinkedIn provides your member ID, display name and posting authorization on each sign-in. Studio uses your ID to keep your workspace separate. Your name and access token are encrypted in your session for up to 12 hours. Signing out deletes that session. Expired rows are cleared hourly.</p>'+
     '<h2>Member directory</h2><p>To manage beta access, the owner can see your LinkedIn display name, join date, last sign-in, last Studio activity, session status and number of confirmed posts. Your name is stored separately in encrypted form and refreshed at sign-in. The directory retains the latest activity time and does not show your post text or tokens. Delete your workspace to remove this information.</p>'+
-    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, consent date, calendar text, post types, image choices and publishing status until you delete your account. If you use AI, the post type, source notes and optional perspective you submit are sent to Cloudflare Workers AI to write a draft. Keep confidential information out of your notes. Review generated content for errors.</p>'+
+    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, consent date, calendar text, post types, image choices and publishing status until you delete your account or the owner removes your membership. The owner can revoke access and end all sessions while keeping your workspace for later restoration. If you use AI, the post type, source notes and optional perspective you submit are sent to Cloudflare Workers AI to write a draft. Keep confidential information out of your notes. Review generated content for errors.</p>'+
     '<h2>When you publish</h2><p>Only your final Publish now action sends the selected text and optional graphic to LinkedIn for public sharing. Planning a date never publishes a post.</p>'+
     '<h2>Leave the beta</h2><p>Choose Account → Delete workspace to remove your Studio data and sessions. You can also revoke access in LinkedIn settings. Deleting Studio data leaves posts already on LinkedIn in place. For access or deletion requests, contact <a href="mailto:contact@adityakr1108.tech">contact@adityakr1108.tech</a>.</p></article>');
 }
 function login(){
-  const hint={invite:'You need a new invitation to join. Ask the owner for a private link.',failed:'LinkedIn sign-in failed. Check your permissions and retry.',expired:'Sign-in expired or was cancelled. Open your invitation again if this is your first visit.'}[message];
+  const hint={revoked:'Your Studio access has been revoked. Contact the owner to request access again.',invite:'You need a new invitation to join. Ask the owner for a private link.',failed:'LinkedIn sign-in failed. Check your permissions and retry.',expired:'Sign-in expired or was cancelled. Open your invitation again if this is your first visit.'}[message];
   shell('<article class="paper narrow"><span class="eyebrow">'+icon(LockKeyhole)+(invite?'INVITATION RECEIVED':'MEMBERS ONLY')+'</span>'+
     '<h1>Plan your next post<span>.</span></h1><p>Write a draft, preview it and share it when you’re ready. Only you can publish from your calendar.</p>'+
-    '<aside>Studio uses your LinkedIn ID and posting permission. The owner can see your saved display name, join date, last sign-in, latest activity, session status and published post count. Sign out to end this session or delete your workspace in Account.</aside>'+
+    '<aside>Studio uses your LinkedIn ID and posting permission. The owner can revoke access or delete your workspace. They can see your saved display name, join date, last sign-in, latest activity, session status and published post count. Sign out to end this session or delete your workspace in Account.</aside>'+
     '<label class="agree"><input id="consent" type="checkbox"><span>I agree to the '+privacyLink+' and authorize Studio to use my LinkedIn account as described.</span></label>'+
     btn('connect','Continue with LinkedIn',ArrowRight,'blue wide')+'<p id="hint">'+esc(hint||(invite?'This invitation can be used once.':'New here? Open the private link sent by the owner.'))+'</p></article>');
   listen('connect',async()=>{
@@ -165,6 +169,33 @@ function reviewPost(row){
     panel.close();note(message);await calendar();
   });
 }
+function manageMember(m,page,last,removing=false){
+  const operation=removing?'remove':m.revokedAt?'restore':'revoke';
+  const label={remove:'Remove member',restore:'Restore access',revoke:'Revoke access'}[operation];
+  const explanation={
+    revoke:'Revoking access signs the member out on every device and blocks sign-in, even with another invitation. Their drafts and calendar stay in Studio. You can restore access later.',
+    restore:'This member can sign in again with LinkedIn and continue using their saved drafts. They won’t need another invitation.',
+    remove:'This permanently deletes the member’s Studio account, drafts and publishing history. They’ll need a new invitation to return. Existing LinkedIn posts are unaffected.'
+  };
+  modal(removing?'Remove member?':'Manage access',
+    '<div class="memberIdentity"><strong>'+esc(m.name)+'</strong><small>Member #'+m.number+' · '+(m.revokedAt?'Access revoked':m.signedIn?'Signed in':'Signed out')+'</small></div>'+
+    '<p>'+explanation[operation]+'</p>'+
+    (removing?'<label>Type REMOVE to confirm<input id="confirmRemoval" autocomplete="off" spellcheck="false"></label>':'')+
+    '<footer class="accessActions">'+(removing?'':btn('removeMember','Remove member',Trash2,'danger'))+
+    btn('cancelAccess','Cancel')+btn('confirmAccess',label,null,removing?'destructive':'primary')+'</footer>');
+  listen('cancelAccess',()=>panel.close());
+  if(removing){
+    $('confirmAccess').disabled=true;
+    $('confirmRemoval').oninput=()=>{$('confirmAccess').disabled=busy||$('confirmRemoval').value!=='REMOVE'};
+    $('confirmRemoval').focus();
+  }else listen('removeMember',()=>manageMember(m,page,last,true));
+  listen('confirmAccess',async()=>{
+    await call('access',{operation,number:m.number,ref:m.ref,confirm:true,confirmation:$('confirmRemoval')?.value});
+    panel.close();panel.replaceChildren();
+    await directory(removing&&last&&page?page-1:page);
+    note(m.name+' · '+({remove:'Member removed',restore:'Access restored',revoke:'Access revoked'})[operation]);
+  });
+}
 async function directory(page=0){
   const tools='<a href="/">Owner workspace</a>';
   let result;
@@ -173,22 +204,23 @@ async function directory(page=0){
     shell('<article class="paper narrow"><h1>Members<span>.</span></h1><p>'+esc(err.message)+'</p><p><a href="/">Open the owner workspace</a></p></article>',tools);
     return;
   }
-  const {total,signedIn,invitations,members,size}=result;
+  const {total,signedIn,invitations,revoked=0,members,size}=result;
   const time=value=>value?new Date(value).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}):'—';
   const stat=(title,n)=>'<section class="paper"><small>'+title+'</small><strong>'+n+'</strong></section>';
   const cell=(title,content)=>'<td data-label="'+title+'">'+content+'</td>';
   const rows=members.map(m=>'<tr><th scope="row"><strong>'+esc(m.name)+'</strong><small>Member #'+m.number+'</small></th>'+
-    cell('Session','<span class="session '+(m.signedIn?'live':'')+'">'+(m.signedIn?'Signed in':'Signed out')+'</span>')+
+    cell('Status','<span class="session '+(m.revokedAt?'revoked':m.signedIn?'live':'')+'">'+(m.revokedAt?'Revoked':m.signedIn?'Signed in':'Signed out')+'</span>')+
     cell('Joined',time(m.joined))+cell('Last sign-in',time(m.lastLogin))+cell('Last activity',time(m.lastSeen))+
-    cell('Published',m.published)+'</tr>').join('');
+    cell('Published',m.published)+cell('Access','<button class="manage" id="manage-'+m.number+'" aria-label="Manage access for '+esc(m.name)+'">Manage</button>')+'</tr>').join('');
   shell('<section class="wrap directory"><div class="bar"><div><h1>Members<span>.</span></h1><p>Private beta · All times in India Standard Time</p></div><nav>'+
     btn('reload','Refresh')+'<a class="invite" href="/beta/invites">'+icon(Plus)+' Invite a member</a></nav></div>'+
-    '<div class="stats">'+stat('Joined',total)+stat('Signed in',signedIn)+stat('Open invitations',invitations)+'</div>'+
-    '<section class="paper">'+(rows?'<table><thead><tr><th>Member</th><th>Session</th><th>Joined</th><th>Last sign-in</th><th>Last activity</th><th>Published</th></tr></thead><tbody>'+rows+'</tbody></table>':
+    '<div class="stats">'+stat('Members',total)+stat('Signed in',signedIn)+stat('Access revoked',revoked)+stat('Open invitations',invitations)+'</div>'+
+    '<section class="paper">'+(rows?'<table><thead><tr><th>Member</th><th>Status</th><th>Joined</th><th>Last sign-in</th><th>Last activity</th><th>Published</th><th>Access</th></tr></thead><tbody>'+rows+'</tbody></table>':
       '<div class="empty">'+icon(LockKeyhole)+'<strong>No members have joined yet</strong><p>Members appear here after they sign in with LinkedIn using an invitation.</p></div>')+'</section>'+
     (total>size||page?'<footer>'+btn('older','Previous',ChevronLeft)+' Page '+(page+1)+' '+btn('newer','Next',ChevronRight)+'</footer>':'')+
     '<p class="directory-help">Signed in means a session is still valid. Last activity shows the latest recorded Studio action, rounded to about a minute. Published counts posts confirmed through Studio.</p></section>',tools);
   listen('reload',()=>directory(page));
+  for(const m of members)listen('manage-'+m.number,()=>manageMember(m,page,members.length===1));
   if($('older')){
     $('older').disabled=!page;$('newer').disabled=(page+1)*size>=total;
     listen('older',()=>directory(page-1));listen('newer',()=>directory(page+1));
@@ -198,7 +230,7 @@ if(__OWNER_TOOLS__){
   if(route==='/beta/members')directory();
   else if(route==='/beta/invites')invitations();
   // Clear sensitive content before a page can enter the browser's back/forward cache.
-  window.addEventListener('pagehide',()=>app.replaceChildren());
+  window.addEventListener('pagehide',()=>{app.replaceChildren();panel.replaceChildren();notice.replaceChildren()});
 }
 else if(route==='/beta/privacy')privacy();
 else calendar().catch(err=>err.status===401?login():note(err.message));

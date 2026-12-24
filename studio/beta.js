@@ -28,7 +28,7 @@ async function session(req,env){
   const raw=read(req,sessionCookie);
   if(!raw)return null;
   const id=await hash(raw);
-  const s=await env.DB.prepare('SELECT member,expires,sealed FROM beta_sessions WHERE id=? AND expires>?').bind(id,Date.now()).first();
+  const s=await env.DB.prepare('SELECT member,expires,sealed FROM beta_sessions JOIN beta_members USING(member) WHERE id=? AND expires>? AND revoked_at IS NULL').bind(id,Date.now()).first();
   if(!s)return null;
   const [iv,cipher]=s.sealed.split('.');
   const json=await crypto.subtle.decrypt(context(id,s.member,s.expires,bytes(iv)),await key(env),bytes(cipher));
@@ -89,13 +89,15 @@ async function finish(req,env,params){
     db.prepare('INSERT OR IGNORE INTO beta_members(member,joined,consent,admission) SELECT ?,?,?,id FROM beta_invites WHERE id=? AND expires>?')
       .bind(member,now,now,flow.invite,now),
     db.prepare('DELETE FROM beta_invites WHERE id=? AND EXISTS(SELECT 1 FROM beta_members WHERE admission=beta_invites.id)').bind(flow.invite),
-    db.prepare('UPDATE beta_members SET consent=? WHERE member=?').bind(now,member),
-    db.prepare('INSERT INTO beta_sessions(id,member,sealed,expires) SELECT ?,member,?,? FROM beta_members WHERE member=? RETURNING id')
+    db.prepare('UPDATE beta_members SET consent=? WHERE member=? AND revoked_at IS NULL').bind(now,member),
+    db.prepare('INSERT INTO beta_sessions(id,member,sealed,expires) SELECT ?,member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL RETURNING id')
       .bind(id,sealed,expires,member),
-    db.prepare('INSERT INTO beta_directory(member,display_name,last_seen) SELECT member,?,? FROM beta_members WHERE member=? ON CONFLICT(member) DO UPDATE SET display_name=excluded.display_name,last_seen=excluded.last_seen')
+    db.prepare('INSERT INTO beta_directory(member,display_name,last_seen) SELECT member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL ON CONFLICT(member) DO UPDATE SET display_name=excluded.display_name,last_seen=excluded.last_seen')
       .bind(directoryName,now,member)
   ]);
-  return saved.results.length?redirect('',raw,seconds):redirect('invite');
+  if(saved.results.length)return redirect('',raw,seconds);
+  const blocked=await db.prepare('SELECT 1 FROM beta_members WHERE member=? AND revoked_at IS NOT NULL').bind(member).first();
+  return redirect(blocked?'revoked':'invite');
 }
 const fields='id,day,body,mode,topic,version,status,modified';
 const changed=()=>error('This draft changed or is no longer available. Reload your calendar.',409);
@@ -116,7 +118,7 @@ async function memberAction(env,s,action,data){
   if(action==='logout'||action==='disconnect'){
     if(action==='disconnect'){
       if(data.confirm!==true)return error('Confirm deletion.');
-      await db.prepare('DELETE FROM beta_members WHERE member=?').bind(s.member).run();
+      await db.prepare('DELETE FROM beta_members WHERE member=? AND EXISTS(SELECT 1 FROM beta_sessions WHERE id=? AND member=beta_members.member)').bind(s.member,s.id).run();
     }else await db.prepare('DELETE FROM beta_sessions WHERE id=?').bind(s.id).run();
     return json({ok:true},200,[cookie(sessionCookie,'',0)]);
   }
@@ -139,20 +141,45 @@ async function memberAction(env,s,action,data){
        typeof data.day!=='string'||!valid(data.day)||!['auto','none','cover'].includes(data.mode))return error('Check the date, text and image choice.');
     const args=[data.day,data.body.trim(),data.mode,data.topic??null,Date.now()];
     const row=data.id?
-      await db.prepare("UPDATE OR IGNORE beta_posts SET day=?,body=?,mode=?,topic=COALESCE(?,topic),modified=?,version=version+1 WHERE id=? AND member=? AND version=? AND status='draft' RETURNING "+fields)
-        .bind(...args,data.id,s.member,data.version).first():
-      await db.prepare("INSERT OR IGNORE INTO beta_posts(day,body,mode,topic,modified,id,member) VALUES(?,?,?,COALESCE(?,'knowledge'),?,?,?) RETURNING "+fields)
-        .bind(...args,crypto.randomUUID(),s.member).first();
+      await db.prepare("UPDATE OR IGNORE beta_posts SET day=?,body=?,mode=?,topic=COALESCE(?,topic),modified=?,version=version+1 WHERE id=? AND member=(SELECT member FROM beta_sessions WHERE id=?) AND version=? AND status='draft' RETURNING "+fields)
+        .bind(...args,data.id,s.id,data.version).first():
+      await db.prepare("INSERT OR IGNORE INTO beta_posts(day,body,mode,topic,modified,id,member) SELECT ?,?,?,COALESCE(?,'knowledge'),?,?,member FROM beta_sessions WHERE id=? RETURNING "+fields)
+        .bind(...args,crypto.randomUUID(),s.id).first();
     return row?json({row}):error('Date already taken or draft changed. Reload your calendar.',409);
   }
   if(typeof data.id!=='string'||!Number.isInteger(data.version))return error('Choose a saved draft.');
   if(action==='remove'){
-    const row=await db.prepare("DELETE FROM beta_posts WHERE id=? AND member=? AND version=? AND status='draft' RETURNING id")
-      .bind(data.id,s.member,data.version).first();
+    const row=await db.prepare("DELETE FROM beta_posts WHERE id=? AND member=(SELECT member FROM beta_sessions WHERE id=?) AND version=? AND status='draft' RETURNING id")
+      .bind(data.id,s.id,data.version).first();
     return row?json({ok:true}):changed();
   }
   if(action==='publish')return publish(env,s,data);
   return error('Unknown action.',404);
+}
+
+// Row numbers can be reused. Bind each management action to this admission and access state.
+const accessRef=row=>hash(JSON.stringify(['access',row.admission,row.revoked_at]));
+async function manageAccess(db,data){
+  const {number,ref,operation}=data;
+  if(!Number.isSafeInteger(number)||number<1||typeof ref!=='string'||data.confirm!==true||
+    !['revoke','restore','remove'].includes(operation))return error('Confirm a valid member action.');
+  if(operation==='remove'&&data.confirmation!=='REMOVE')return error('Type REMOVE to confirm removal.');
+  const stale=()=>error('Membership changed. Refresh the directory before trying again.',409);
+  const row=await db.prepare('SELECT admission,revoked_at FROM beta_members WHERE rowid=?').bind(number).first();
+  if(!row||ref!==await accessRef(row))return stale();
+  const match=' WHERE rowid=? AND admission=? AND revoked_at IS ? RETURNING rowid';
+  const target=[number,row.admission,row.revoked_at];
+  if(operation==='remove'){
+    // Foreign keys delete the directory entry, drafts, post records and all sessions together.
+    const removed=await db.prepare('DELETE FROM beta_members'+match).bind(...target).first();
+    return removed?json({ok:true}):stale();
+  }
+  const revoke=operation==='revoke';
+  if(revoke!==(row.revoked_at===null))return stale();
+  const changes=[db.prepare('UPDATE beta_members SET revoked_at=?'+match).bind(revoke?Date.now():null,...target)];
+  if(revoke)changes.push(db.prepare('DELETE FROM beta_sessions WHERE member IN (SELECT member FROM beta_members WHERE admission=? AND revoked_at IS NOT NULL)').bind(row.admission));
+  const [updated]=await db.batch(changes);
+  return updated.results.length?json({ok:true}):stale();
 }
 
 async function directory(env,page=0){
@@ -160,10 +187,11 @@ async function directory(env,page=0){
   const db=env.DB,now=Date.now(),size=50;
   const [totals,list]=await db.batch([
     db.prepare(`SELECT COUNT(*) AS total,
+      COUNT(revoked_at) AS revoked,
       (SELECT COUNT(*) FROM beta_invites WHERE expires>?) AS invitations,
       (SELECT COUNT(DISTINCT member) FROM beta_sessions WHERE expires>?) AS signedIn
       FROM beta_members`).bind(now,now),
-    db.prepare(`SELECT m.rowid AS number,m.member,m.joined,m.consent AS lastLogin,
+    db.prepare(`SELECT m.rowid AS number,m.member,m.joined,m.consent AS lastLogin,m.admission,m.revoked_at,
       d.display_name,d.last_seen AS lastSeen,
       EXISTS(SELECT 1 FROM beta_sessions s WHERE s.member=m.member AND s.expires>?) AS signedIn,
       (SELECT COUNT(*) FROM beta_posts p WHERE p.member=m.member AND p.status='published') AS published
@@ -180,7 +208,7 @@ async function directory(env,page=0){
       }catch{/* A subsequent login refreshes the name after key rotation. */}
     }
     return {name,number:row.number,joined:row.joined,lastLogin:row.lastLogin,lastSeen:row.lastSeen,
-      signedIn:Boolean(row.signedIn),published:row.published};
+      signedIn:Boolean(row.signedIn),published:row.published,revokedAt:row.revoked_at,ref:await accessRef(row)};
   }));
   return json({...totals.results[0],members,page,size});
 }
@@ -206,8 +234,9 @@ export async function beta(req,env,url){
   if(Number(req.headers.get('Content-Length'))>size)return error('Request too large.',413);
   const data=await req.json().catch(()=>null);
   if(!data||typeof data!=='object'||Array.isArray(data))return error('Invalid request.');
-  if(action==='invite'||action==='members'){
+  if(action==='invite'||action==='members'||action==='access'){
     if(!await owner(req,env))return error('Sign in to the owner workspace first.',401);
+    if(action==='access')return manageAccess(env.DB,data);
     if(action==='members')return directory(env,data.page);
     if(!ready(env))return error('Set up LinkedIn credentials before inviting members.',503);
     if(!await allow(env.DB,'beta-invite',hour,20))return error('Invitation limit reached.',429);

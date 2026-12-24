@@ -230,7 +230,7 @@ test('only the owner can list members, with minimal fields and no content or sec
   const account=data.members.find(m=>m.name==='Member one');
   assert.equal(account.signedIn,true);
   assert.equal(account.published,1);
-  assert.deepEqual(Object.keys(account).sort(),['joined','lastLogin','lastSeen','name','number','published','signedIn']);
+  assert.deepEqual(Object.keys(account).sort(),['joined','lastLogin','lastSeen','name','number','published','ref','revokedAt','signedIn']);
   assert.doesNotMatch(JSON.stringify(data),/Private content|access-one|sealed|admission/);
   assert.doesNotMatch(x.sql.prepare('SELECT display_name FROM beta_directory').get().display_name,/Member/);
   await a.act('disconnect',{confirm:true});
@@ -238,4 +238,78 @@ test('only the owner can list members, with minimal fields and no content or sec
   assert.equal(x.sql.prepare('SELECT COUNT(*) AS n FROM beta_directory').get().n,1);
   x.sql.exec("DELETE FROM studio_auth WHERE kind='session'");
   assert.equal((await x.call('members',{},cookie)).status,401);
+});
+
+async function admin(x){
+  const raw='f'.repeat(64),cookie='__Host-studio='+raw;
+  const id=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))).toString('hex');
+  x.sql.prepare("INSERT INTO studio_auth(id,kind,expires) VALUES(?,'session',?)").run(id,Date.now()+60000);
+  const list=async()=>(await x.call('members',{},cookie)).data;
+  const find=async name=>(await list()).members.find(m=>m.name==='Member '+name);
+  const manage=(m,operation,extra={})=>x.call('access',{number:m.number,ref:m.ref,operation,confirm:true,...extra},cookie);
+  return {cookie,list,find,manage};
+}
+
+test('only the owner can revoke, restore or remove access with explicit confirmation',async t=>{
+  const x=setup(t),a=await x.login('one'),owner=await admin(x),m=await owner.find('one');
+  for(const operation of ['revoke','restore','remove']){
+    const request={operation,number:m.number,ref:m.ref,confirm:true,confirmation:'REMOVE'};
+    assert.equal((await x.call('access',request)).status,401);
+    assert.equal((await a.act('access',request)).status,401);
+    assert.equal((await x.call('access',request,owner.cookie,'https://example.org')).status,403);
+    assert.equal((await owner.manage(m,operation,{confirm:false})).status,400);
+  }
+  assert.equal((await owner.manage(m,'remove')).status,400);
+  assert.equal((await owner.manage(m,'revoke',{ref:'wrong'})).status,409);
+  assert.equal((await owner.manage(m,'restore')).status,409);
+  assert.equal((await owner.find('one')).signedIn,true);
+});
+
+test('revocation clears all sessions and prevents OAuth re-entry until restored',async t=>{
+  const x=setup(t),a=await x.login('one'),other=await x.login('two','b'.repeat(64));
+  const second=await x.login('one',null),owner=await admin(x),m=await owner.find('one');
+  const {row}=(await a.save('Preserve this draft')).data;
+  const pending=await x.begin('one');
+  assert.equal((await owner.manage(m,'revoke')).status,200);
+  assert.equal((await owner.list()).revoked,1);
+  assert.equal((await owner.list()).signedIn,1);
+  assert.equal(x.sql.prepare("SELECT COUNT(*) AS n FROM beta_sessions WHERE member='one'").get().n,0);
+  for(const device of [a,second]){
+    assert.equal((await device.act('calendar',{month})).status,401);
+    assert.equal((await device.act('publish',{...row,visual:'none',confirm:true})).status,401);
+  }
+  assert.equal((await pending.finish(pending.cookie)).location,origin+'/beta?notice=revoked');
+  const fresh='d'.repeat(64);
+  await x.issue(fresh);
+  const attempt=await x.begin('one',fresh);
+  assert.equal((await attempt.finish(attempt.cookie)).location,origin+'/beta?notice=revoked');
+  const blocked=await owner.find('one');
+  assert.equal(blocked.name,m.name);assert.equal(blocked.lastLogin,m.lastLogin);
+  assert.equal(blocked.signedIn,false);assert.ok(blocked.revokedAt);
+  assert.equal((await owner.manage(m,'remove',{confirmation:'REMOVE'})).status,409);
+  assert.equal((await other.save('Other account')).status,200);
+  assert.equal((await owner.manage(blocked,'restore')).status,200);
+  assert.equal((await a.act('calendar',{month})).status,401);
+  const back=await x.login('one',null);
+  assert.equal(back.session.data.posts[0].body,'Preserve this draft');
+  assert.equal(x.sends.length,0);
+});
+
+test('removal deletes only the selected workspace and stale references cannot remove a new account',async t=>{
+  const x=setup(t),other=await x.login('two'),a=await x.login('one','b'.repeat(64)),owner=await admin(x);
+  await a.save('Delete this');await other.save('Keep this');
+  const m=await owner.find('one'),remove=()=>owner.manage(m,'remove',{confirmation:'REMOVE'});
+  assert.equal((await remove()).status,200);
+  for(const table of ['beta_posts','beta_directory','beta_sessions','beta_members']){
+    assert.deepEqual(x.sql.prepare('SELECT member FROM '+table).all().map(r=>r.member),['two']);
+  }
+  assert.equal((await a.act('calendar',{month})).status,401);
+  const attempt=await x.begin('one');
+  assert.equal((await attempt.finish(attempt.cookie)).location,origin+'/beta?notice=invite');
+  const back=await x.login('one','c'.repeat(64));
+  assert.equal(back.session.data.posts.length,0);
+  assert.equal((await owner.find('one')).number,m.number);
+  assert.equal((await remove()).status,409);
+  assert.equal((await owner.list()).total,2);
+  assert.equal((await other.act('calendar',{month})).data.posts[0].body,'Keep this');
 });
