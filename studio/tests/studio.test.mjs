@@ -94,6 +94,19 @@ test('creates pending slots, prevents duplicates and requires new approval after
   assert.equal((await x.call('approve',{id:future.id,version:1,mode:'none',visual:'none'},renewed.cookie)).code,409);
 });
 
+test('manual post types do not alter the Monday and Thursday scheduler keys',async t=>{
+  const x=setup(t),{cookie}=await x.signIn();
+  const call=(action,input)=>x.call(action,input,cookie);
+  const draft={day:'2026-12-28',body:'A career change',topic:'story'};
+  assert.equal((await call('create',{...draft,topic:'unknown'})).code,400);
+  const {row}=(await call('create',draft)).data;
+  assert.equal(row.topic,'story');
+  assert.equal(x.sql.prepare('SELECT topic FROM reviews').get().topic,'knowledge');
+  const moved=(await call('edit',{...row,day:'2026-12-31',topic:'career'})).data.row;
+  assert.equal(moved.topic,'career');
+  assert.equal(x.sql.prepare('SELECT topic FROM reviews').get().topic,'news');
+  assert.equal((await call('list',{})).data.posts[0].topic,'career');
+});
 test('custom dates preserve a single approved visual and a move invalidates approval',async t=>{
   const x=setup(t),{cookie}=await x.signIn();
   const call=(action,input)=>x.call(action,input,cookie);

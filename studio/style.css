@@ -79,6 +79,8 @@ dialog[open]{display:flex;flex-direction:column;overflow:hidden;height:min(90dvh
 #ai{margin-bottom:15px;border:1px solid #ece5df;background:#faf8f6;padding:8px 13px 13px;border-radius:12px}
 #ai .line{margin:0 0 4px}
 #ai .square{margin-right:-6px}
+#ai #perspective{display:block;margin-top:6px;font-size:14px;font-weight:400}
+.schedule label,.schedule select{min-width:0}
 #notes{display:block;margin-bottom:5px;font-size:14px;line-height:1.4}
 .aiActions{display:flex;gap:10px;margin-top:12px}
 .notesHelp{display:flex;align-items:center;justify-content:space-between}

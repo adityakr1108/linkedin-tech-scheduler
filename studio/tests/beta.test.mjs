@@ -139,6 +139,30 @@ test('an image draft requires the preview and uploads those exact bytes with the
   assert.deepEqual(x.uploads,[{auth:'Bearer access-one',data:visual}]);
   assert.equal(x.sends[0].body.specificContent['com.linkedin.ugc.ShareContent'].shareMediaCategory,'IMAGE');
 });
+test('post types and defaults follow each member and guide the AI without publishing',async t=>{
+  const x=setup(t),a=await x.login('one'),b=await x.login('two','b'.repeat(64));
+  const draft={day,mode:'auto',body:'My first workshop',topic:'story'};
+  const {row}=(await a.act('save',draft)).data;
+  assert.equal(row.topic,'story');
+  assert.equal((await a.act('calendar',{month:'2027-02'})).data.defaultType,'story');
+  assert.equal((await b.act('calendar',{month})).data.defaultType,'custom');
+  assert.equal((await b.act('save',{...draft,topic:'constructor'})).status,400);
+  assert.equal((await a.act('save',{...row,topic:'opinion'})).data.row.topic,'opinion');
+  assert.equal((await a.act('calendar',{month})).data.posts[0].topic,'opinion');
+  let prompt,material;
+  x.env.AI={run:async(_,req)=>{
+    prompt=req.messages[0].content;material=JSON.parse(req.messages[1].content);
+    return {response:'I hosted a workshop.'};
+  }};
+  const input={notes:'I hosted a workshop. https://example.org/event',topic:'story',perspective:'For teachers'};
+  const output=await a.act('write',input);
+  assert.equal(output.status,200);
+  assert.match(prompt,/first-person story/);
+  assert.doesNotMatch(prompt,/backend developers|breakdown/);
+  assert.equal(material.perspective,input.perspective);
+  assert.match(output.data.body,/Source: https:\/\/example.org\/event/);
+  assert.equal(x.sends.length,0);
+});
 test('expired session cleanup never publishes',async t=>{
   const x=setup(t),a=await x.login('one');
   await a.save('Keep this');

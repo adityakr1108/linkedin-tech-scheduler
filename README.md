@@ -28,7 +28,11 @@ Use the owner Gmail address and enter the eight-digit sign-in code in the same b
 
 The scheduler uses Groq’s openai/gpt-oss-120b. Studio and email rewrites use the same model through Workers AI. Sync studio/writer.js with writer.js in the portfolio project. Both previews render source-labelled cards directly from three reviewed bullet lines, without an image API.
 
-The visual renderer lives in `studio/visual.js`. Sync changes to `post-visual.js` in the portfolio repository for the email review page. Existing databases without image fields require the one-time `review-visual-migration.sql` from that repository. Fresh deployments use `review.sql`.
+In **New post → Post type**, choose a format or select **Custom post** and describe your own format in the AI writer. The optional perspective field guides the draft and is not saved separately. Members start with their most recently modified post’s type. The owner can change a manual draft’s format on any date. Monday and Thursday still use the original scheduling keys for automated lessons and news.
+
+Existing beta databases without a `beta_posts.topic` column require `studio/beta-post-type-migration.sql` once before the Worker upgrade. New installations use `studio/beta.sql`.
+
+Sync `studio/visual.js` and `studio/post-types.js` to `post-visual.js` and `post-types.js` in the portfolio repository for the email review page. Existing databases without image fields require the one-time `review-visual-migration.sql` from that repository. Fresh deployments use `review.sql`.
 
 The Cloudflare Worker in `studio/` shares the portfolio's D1 reviews database. Apply `schema.sql` once to that database for login storage. Configure Worker secrets `STUDIO_OWNER` with the verified email destination and `STUDIO_MEMBER` with the scheduler's `PUBLISH_AS` value. Keep the LinkedIn token in GitHub Actions. The Worker uses Workers AI and Cloudflare email for sign-in. The portfolio Pages function sends review emails via Resend.
 

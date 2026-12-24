@@ -1,3 +1,4 @@
+import {typeName,typeHint,typeOptions} from './post-types.js';
 import {drawVisual,snapshot} from './visual.js';
 import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send} from 'lucide';
 
@@ -10,7 +11,7 @@ const btn=(id,label,glyph,cls='')=>'<button id="'+id+'" class="'+cls+'">'+(glyph
 const pretty=(day,format={weekday:'short',day:'numeric',month:'short'})=>new Date(day+'T12:00:00').toLocaleDateString('en-GB',format);
 const dateKey=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 const today=dateKey(new Date()),initials=()=>esc(user.split(/\s+/).slice(0,2).map(v=>v.charAt(0)).join('').toUpperCase());
-let month=today.slice(0,7),user='',tag='',posts=[],busy=false,timer;
+let month=today.slice(0,7),user='',tag='',posts=[],defaultType='custom',busy=false,timer;
 const route=location.pathname, invite=new URLSearchParams(location.hash.slice(1)).get('invite')||'';
 const message=new URLSearchParams(location.search).get('notice');
 history.replaceState(null,'',route);
@@ -43,7 +44,7 @@ function privacy(){
     '<p>Aditya Kumar operates this private beta. By connecting, you agree to use it only for your own LinkedIn profile and content you have the right to share.</p>'+
     '<h2>When you sign in</h2><p>LinkedIn provides your member ID, display name and posting authorization on each sign-in. Studio uses your ID to keep your workspace separate. Your name and access token are encrypted in your session for up to 12 hours. Signing out deletes that session. Expired rows are cleared hourly.</p>'+
     '<h2>Member directory</h2><p>To manage beta access, the owner can see your LinkedIn display name, join date, last sign-in, last Studio activity, session status and number of confirmed posts. Your name is stored separately in encrypted form and refreshed at sign-in. The directory retains the latest activity time and does not show your post text or tokens. Delete your workspace to remove this information.</p>'+
-    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, consent date, calendar text, image choices and publishing status until you delete your account. If you use AI, only the source notes you submit are sent to Cloudflare Workers AI to write a draft. Keep confidential information out of your notes. Review generated content for errors.</p>'+
+    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, consent date, calendar text, post types, image choices and publishing status until you delete your account. If you use AI, the post type, source notes and optional perspective you submit are sent to Cloudflare Workers AI to write a draft. Keep confidential information out of your notes. Review generated content for errors.</p>'+
     '<h2>When you publish</h2><p>Only your final Publish now action sends the selected text and optional graphic to LinkedIn for public sharing. Planning a date never publishes a post.</p>'+
     '<h2>Leave the beta</h2><p>Choose Account → Delete workspace to remove your Studio data and sessions. You can also revoke access in LinkedIn settings. Deleting Studio data leaves posts already on LinkedIn in place. For access or deletion requests, contact <a href="mailto:contact@adityakr1108.tech">contact@adityakr1108.tech</a>.</p></article>');
 }
@@ -70,7 +71,7 @@ const status={draft:'Draft',published:'Published',unconfirmed:'Check LinkedIn',s
 async function calendar(target=month){
   const result=await call('calendar',{month:target});
   if(tag&&tag!==result.tag){location.reload();return}
-  ({tag,posts,name:user}=result);month=target;
+  ({tag,posts,name:user,defaultType='custom'}=result);month=target;
   const start=new Date(month+'-01T12:00:00');
   start.setDate(1-(start.getDay()+6)%7);
   let cells=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(s=>'<strong>'+s+'</strong>').join('');
@@ -80,7 +81,7 @@ async function calendar(target=month){
       (post?'<span class="'+post.status+'">'+esc(post.body)+'</span>':'')+'</button>':'<i></i>';
     start.setDate(start.getDate()+1);
   }
-  const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+status[p.status]+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
+  const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+typeName(p.topic)+' · '+status[p.status]+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
   shell('<section class="wrap"><div class="bar"><div><h1>My calendar<span>.</span></h1><p>Dates are for planning. You choose when to publish.</p></div>'+
     btn('create','New post',Plus,'primary')+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
     btn('today','Today')+'<button id="prev" aria-label="Previous month">'+icon(ChevronLeft)+'</button><button id="next" aria-label="Next month">'+icon(ChevronRight)+'</button></nav></div>'+
@@ -108,36 +109,43 @@ function account(){
 function edit(day){
   const row=posts.find(p=>p.day===day);
   if(row&&row.status!=='draft'){
-    modal(status[row.status],'<p>'+pretty(day)+'</p><div class="copy">'+esc(row.body)+'</div>'+
+    modal(status[row.status],'<p>'+pretty(day)+' · '+typeName(row.topic)+'</p><div class="copy">'+esc(row.body)+'</div>'+
       (row.status!=='published'?'<p>Check your LinkedIn profile before making another post.</p>':''));
     return;
   }
-  modal(row?'Edit draft':'New post','<div class="compose"><div><label>Plan for<input id="date" type="date" value="'+day+'"></label>'+
-    '<details><summary>'+icon(Sparkles)+' AI writer</summary><p>Paste facts here. Only these notes go to Cloudflare AI. Check the draft before sharing.</p><textarea id="notes" rows="3" maxlength="2900" placeholder="Add your topic and source notes"></textarea>'+btn('write','Generate draft',Sparkles)+'</details>'+
-    '<label>Post text<textarea id="body" rows="9" maxlength="2900" placeholder="Share a lesson or an update…">'+esc(row?.body)+'</textarea></label>'+
+  modal(row?'Edit draft':'New post','<div class="compose"><div><div class="composeSchedule"><label>Plan for<input id="date" type="date" value="'+day+'"></label>'+
+    '<label>Post type<select id="kind">'+typeOptions()+'</select></label></div>'+
+    '<details><summary>'+icon(Sparkles)+' AI writer</summary><p>Cloudflare AI uses the selected type and the details below. Paste the facts here. Links are not opened.</p>'+
+    '<label>Topic &amp; source notes<textarea id="notes" rows="3" maxlength="2900"></textarea></label>'+
+    '<label>Your perspective (optional)<input id="perspective" maxlength="240" placeholder="A team lead writing to new managers"></label>'+btn('write','Generate draft',Sparkles)+'</details>'+
+    '<label>Post text<textarea id="body" rows="9" maxlength="2900" placeholder="What would you like to share?">'+esc(row?.body)+'</textarea></label>'+
     '<label>Image<select id="mode"><option value="auto">Auto graphic</option><option value="cover">Headline cover</option><option value="none">Text only</option></select></label></div>'+
     '<section class="preview"><div class="by"><b class="avatar">'+initials()+'</b><div><strong>'+esc(user)+'</strong><small>'+icon(Globe)+' Public · LinkedIn</small></div></div><div id="copy" class="copy"></div><canvas id="image" aria-label="Post graphic"></canvas></section></div>'+
     '<footer>'+(row?btn('remove','Delete',Trash2,'danger'):'')+btn('save','Save draft',Check)+btn('review','Review post',ArrowRight,'primary')+'</footer>');
   $('mode').value=row?.mode||'auto';
+  $('kind').value=row?.topic||defaultType;
   function draw(){
+    $('notes').placeholder=typeHint($('kind').value);
     const value=$('body').value.trim(),mode=$('mode').value;
     $('copy').textContent=value||'Your preview will appear here.';
     const image=$('image');image.hidden=!value||mode==='none';
-    if(!image.hidden)drawVisual(image,value,'knowledge',mode,user);
+    if(!image.hidden)drawVisual(image,value,$('kind').value,mode,user);
   }
-  $('body').oninput=draw;$('mode').onchange=draw;draw();
+  $('body').oninput=draw;$('mode').onchange=draw;$('kind').onchange=draw;draw();
   listen('write',async()=>{
     if($('body').value&&!confirm('Replace the editor text with a new draft?'))return;
     $('feedback').textContent='Writing…';
-    const result=await call('write',{notes:$('notes').value});
-    $('body').value=result.body;draw();$('feedback').textContent='Check the facts and add your source link.';
+    const topic=$('kind').value,notes=$('notes').value,perspective=$('perspective').value,original=$('body').value;
+    const result=await call('write',{notes,perspective,topic});
+    if(topic!==$('kind').value||notes!==$('notes').value||perspective!==$('perspective').value||original!==$('body').value){note('Your inputs changed. Generate a fresh draft.');return}
+    $('body').value=result.body;draw();$('feedback').textContent='Check the facts and source before sharing.';
   });
   if(row)listen('remove',async()=>{
     if(!confirm('Delete this draft?'))return;
     await call('remove',{id:row.id,version:row.version});panel.close();await calendar();
   });
   async function save(review){
-    const {row:saved}=await call('save',{id:row?.id,version:row?.version,day:$('date').value,body:$('body').value,mode:$('mode').value});
+    const {row:saved}=await call('save',{topic:$('kind').value,id:row?.id,version:row?.version,day:$('date').value,body:$('body').value,mode:$('mode').value});
     await calendar(saved.day.slice(0,7));
     if(review)reviewPost(saved);else{panel.close();note('Draft saved')}
   }
@@ -147,7 +155,7 @@ function reviewPost(row){
   modal('Review post','<p>You’re about to share publicly as <strong>'+esc(user)+'</strong>. Publishing sends it immediately, even if the planned date is later.</p>'+
     '<section class="preview"><div class="copy">'+esc(row.body)+'</div><canvas id="final"></canvas></section><footer>'+btn('back','Edit draft')+btn('publish','Publish now',Send,'primary')+'</footer>');
   const image=$('final');
-  if(row.mode==='none')image.hidden=true;else drawVisual(image,row.body,'knowledge',row.mode,user);
+  if(row.mode==='none')image.hidden=true;else drawVisual(image,row.body,row.topic,row.mode,user);
   listen('back',()=>edit(row.day));
   listen('publish',async()=>{
     const visual=snapshot(image,row.mode);

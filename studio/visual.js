@@ -1,4 +1,5 @@
 // Source for both review clients. Sync to portfolio/post-visual.js before releasing.
+import {typeName} from './post-types.js';
 const patterns=[
   [/if-none-match|304 not modified/i,'HTTP revalidation','Cached ETag','Conditional GET','304 or body'],
   [/if-match|lost update/i,'Optimistic concurrency','Read version','If-Match','Write or retry'],
@@ -35,10 +36,10 @@ const patterns=[
 
 export function describe(text,topic,mode){
   const copy=text.replace(/https?:\/\/\S+/gi,'').trim();
-  const headline=copy.split('\n').find(line=>line.trim()&&!/^Source:/i.test(line))?.trim()||'Engineering notes';
-  const flow=mode==='auto'&&topic!=='news'&&patterns.find(([pattern])=>pattern.test(copy));
+  const headline=copy.split('\n').find(line=>line.trim()&&!/^Source:/i.test(line))?.trim()||typeName(topic);
+  const flow=mode==='auto'&&['knowledge','howto'].includes(topic)&&patterns.find(([pattern])=>pattern.test(copy));
   return {headline:headline.replace(/^Imagine this\.$/i,copy.split('\n').filter(Boolean)[1]||headline),
-    title:flow?flow[1]:topic==='news'?'Tech news':'Engineering notes',nodes:flow?flow.slice(2):[]};
+    title:flow?flow[1]:topic==='custom'?'Perspective':typeName(topic),nodes:flow?flow.slice(2):[]};
 }
 
 export function drawVisual(canvas,text,topic,mode='auto',author=null){
@@ -74,7 +75,7 @@ export function drawVisual(canvas,text,topic,mode='auto',author=null){
       c.fillStyle=i===0?accent:'#15191f';c.fill();c.strokeStyle=accent;c.lineWidth=3;c.stroke();
     }
   };
-  stack(86,65,21);label(explain?(topic==='news'?'TECH NEWS':'ENGINEERING NOTES'):title.toUpperCase(),130,80,25,accent);
+  stack(86,65,21);label((explain&&nodes.length?typeName(topic):title).toUpperCase(),130,80,25,accent);
   label(author?author.toUpperCase():'ADITYA KUMAR',1136,80,23,white,'right',700,540);
   path([[64,117],[1136,117]],'#343941',2);
   const maxWidth=explain||nodes.length?1072:725, maxLines=explain?2:nodes.length?3:5;
@@ -145,8 +146,8 @@ export function drawVisual(canvas,text,topic,mode='auto',author=null){
   }
   path([[64,666],[1136,666]],'#343941',2);
   label(author?'Studio':'adityakr1108.tech',64,719,27,white);
-  label(publisher?'Source · '+publisher:explain?'TECHNICAL BRIEF':nodes.length?'ILLUSTRATIVE FLOW':topic==='news'?'TECHNOLOGY UPDATE':'DEVELOPER NOTES',1136,718,23,'#c1ccd7','right',600,690);
-  canvas.setAttribute('aria-label',[explain?'Overview':title,...lines,...(explain?items.map(i=>i[0]):nodes),publisher].join(' · '));
+  label(publisher?'Source · '+publisher:explain?'KEY POINTS':nodes.length?'ILLUSTRATIVE FLOW':topic==='news'?'TECHNOLOGY UPDATE':'FIELD NOTES',1136,718,23,'#c1ccd7','right',600,690);
+  canvas.setAttribute('aria-label',[explain?typeName(topic)+' overview':title,...lines,...(explain?items.map(i=>i[0]):nodes),publisher].join(' · '));
 }
 
 export function snapshot(canvas,mode){

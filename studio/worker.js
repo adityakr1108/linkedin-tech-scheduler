@@ -1,7 +1,8 @@
-import {complete,guidance} from './writer.js';
+import {complete} from './writer.js';
 import {beta,cleanBeta} from './beta.js';
 import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
+import {validType} from './post-types.js';
 import { owner, login, allow, random, json, error } from './auth.js';
 
 const ORIGIN='https://studio.adityakr1108.tech';
@@ -11,7 +12,8 @@ const security = {
   'X-Robots-Tag':'noindex, nofollow','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
   'Strict-Transport-Security':'max-age=31536000','Cache-Control':'no-store'
 };
-const columns='id,day,topic,test,deadline,body,version,state,visual_mode,visual IS NOT NULL AS has_visual';
+// Keep reviews.topic as the scheduler slot key, independent of the editorial format.
+const columns="id,day,COALESCE(json_extract(source,'$.postType'),topic) AS topic,test,deadline,body,version,state,visual_mode,visual IS NOT NULL AS has_visual";
 const changed=()=>error('The post changed or closed. Refresh and review the latest version.',409);
 const valid=text=>typeof text==='string'&&text.trim()&&text.length<=2900&&!/[\x00-\x09\x0b-\x1f\u202a-\u202e]/.test(text);
 
@@ -35,10 +37,10 @@ async function generate(env,data){
   const prior=previous?[]:history.results.map(item=>item.title.slice(0,120));
   const reference=original?.url?original:{evidence:notes};
   const url=original?.url||notes.match(/https:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,;]+$/,'')||'';
-  const prompt=instructions(data.style,data.topic)+' '+guidance+
+  const prompt=instructions(data.style||'auto',data.topic)+
     ' Preserve any conditions and uncertainty. Never turn a possibility into a guarantee. Explain each term as you introduce it. Do not add a trade-off unless the notes support it. Do not output links. The source will be attached separately. Avoid previous topics, including reworded examples. If needed pick another supported angle or return SKIP.';
   const withoutLinks=s=>s.replace(/https?:\/\/\S+/gi,'').trim();
-  const result=await complete(env.AI,prompt,{notes:withoutLinks(notes),evidence:withoutLinks(reference.evidence),prior});
+  const result=await complete(env.AI,prompt,{notes:withoutLinks(notes),evidence:withoutLinks(reference.evidence),perspective:data.perspective,prior});
   const clean=url?result.replaceAll(url,'').replace(/^\s*Source:\s*$/gim,''):result;
   const body=formatPost(clean);
   if(!valid(body)||body==='SKIP'||/https?:\/\/|www\./i.test(body))
@@ -63,7 +65,11 @@ export async function content(env,action,data){
     const {results}=await db.prepare('SELECT '+columns+' FROM reviews WHERE member=? AND (test=0 OR deadline>?) ORDER BY day DESC,deadline DESC').bind(member,Date.now()).all();
     return json({posts:results,now:Date.now()});
   }
-  if(action==='generate')return generate(env,data);
+  if(data.topic!==undefined&&!validType(data.topic))return error('Choose a valid post type.');
+  if(action==='generate'){
+    if(data.perspective!==undefined&&(typeof data.perspective!=='string'||data.perspective.length>240))return error('Use up to 240 characters for your perspective.');
+    return generate(env,data);
+  }
   if(action==='image'){
     const row=await db.prepare('SELECT visual FROM reviews WHERE id=? AND version=? AND member=?')
       .bind(data.id,data.version,member).first();
@@ -76,7 +82,7 @@ export async function content(env,action,data){
     if(!s||!valid(data.body))return error('Choose a future date at 9 AM IST and enter 1–2900 characters.');
     const source={title:data.body.split('\n')[0],evidence:data.body,url:'',reference:data.body.match(/^Source: (https:\/\/\S+)$/m)?.[1]||''};
     const row=await db.prepare("INSERT INTO reviews(id,day,topic,member,test,token_hash,deadline,source,body,visual_mode) VALUES(?,?,?,?,0,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING "+columns)
-      .bind(crypto.randomUUID(),data.day,s.topic,member,'studio-'+random(),s.deadline,JSON.stringify(source),data.body,mode).first();
+      .bind(crypto.randomUUID(),data.day,s.topic,member,'studio-'+random(),s.deadline,JSON.stringify({...source,postType:data.topic||s.topic}),data.body,mode).first();
     return row?json({row},201):error('There is already a post for that date. Open it to make changes.',409);
   }
   if(!['edit','approve','reject','withdraw'].includes(action)||typeof data.id!=='string'||!Number.isInteger(data.version))return error('Invalid operation.');
@@ -90,14 +96,16 @@ export async function content(env,action,data){
   const target=edit&&data.day?slot(data.day,Date.now(),data.topic):null;
   if(edit&&data.day&&!target)return error('Choose an available future date at 9 AM IST.');
   // Moving a draft rotates its email link and makes the next reminder eligible.
+  const postType=edit?data.topic??null:null;
   const row=await db.prepare("UPDATE OR IGNORE reviews SET state=?,body=COALESCE(?,body),version=version+1,"+
+    "source=CASE WHEN ? IS NULL THEN source ELSE json_set(source,'$.postType',?) END,"+
     "visual=?,visual_mode=COALESCE(?,visual_mode),"+
     "token_hash=CASE WHEN test=0 AND day<>? THEN ? ELSE token_hash END,"+
     "day=CASE WHEN test=0 THEN COALESCE(?,day) ELSE day END,"+
     "topic=CASE WHEN test=0 THEN COALESCE(?,topic) ELSE topic END,"+
     "deadline=CASE WHEN test=0 THEN COALESCE(?,deadline) ELSE deadline END "+
     "WHERE member=? AND id=? AND version=? AND deadline>? AND "+from+" RETURNING "+columns)
-    .bind(to,edit?data.body:null,image,approve||edit?mode:null,target?data.day:null,'studio-'+random(),
+    .bind(to,edit?data.body:null,postType,postType,image,approve||edit?mode:null,target?data.day:null,'studio-'+random(),
       target?data.day:null,target?.topic??null,target?.deadline??null,member,data.id,data.version,Date.now()).first();
   if(!row&&target)return error('Date taken or post changed. Refresh and check the calendar.',409);
   return row?json({row}):changed();

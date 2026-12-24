@@ -1,3 +1,4 @@
+import {typeName as name,typeOptions,typeHint} from './post-types.js';
 import {drawVisual,snapshot} from './visual.js';
 import {Users} from 'lucide';
 import { formatPost, styles } from './post.js';
@@ -21,7 +22,7 @@ const dayMs=86400000, iso=n=>new Date(n).toISOString().slice(0,10);
 const at=day=>Date.parse(day+'T09:00:00+05:30');
 const dateString=(day,fmt={weekday:'short',day:'numeric',month:'short'})=>new Date(at(day)).toLocaleDateString('en-GB',{...fmt,timeZone:'Asia/Kolkata'});
 const topic=day=>({1:'knowledge',4:'news'})[new Date(at(day)).getUTCDay()];
-const name=t=>t==='knowledge'?'Engineering lesson':'Tech news';
+
 const short=t=>t==='knowledge'?'Lesson':'News';
 const isOpen=p=>p.deadline>now()&&['approved','pending'].includes(p.state);
 const byDate=d=>posts.find(p=>!p.test&&p.day===d);
@@ -36,7 +37,7 @@ function slotDates(limit=60){
 }
 const state=p=>!p?'Planned':p.state==='claimed'?'Unconfirmed':p.state==='published'?'Published':p.state==='rejected'?'Rejected':p.state==='approved'&&now()<p.deadline+60000?'Scheduled':!isOpen(p)?'Expired':'Pending';
 const chip=p=>'<span class="chip '+state(p).toLowerCase()+'">'+state(p)+'</span>';
-const topicTag=t=>'<span class="topic '+t+'">'+icon(t==='knowledge'?BookOpen:Newspaper,15)+name(t)+'</span>';
+const topicTag=t=>'<span class="topic '+(t==='news'?'news':'knowledge')+'">'+icon(t==='knowledge'?BookOpen:t==='news'?Newspaper:FileText,15)+name(t)+'</span>';
 const notify=message=>{clearTimeout(notice);$('toast').textContent=message;$('toast').hidden=false;notice=setTimeout(()=>$('toast').hidden=true,4800)};
 async function api(action,data){
   const res=await fetch('/api/'+action,data?{method:'POST',body:JSON.stringify(data),headers:{'Content-Type':'application/json'}}:{cache:'no-store'});
@@ -131,7 +132,7 @@ function calendarView(){
   const pending=posts.filter(p=>!p.test&&state(p)==='Pending').sort((a,b)=>a.deadline-b.deadline);
   return '<div class="calendar-layout"><section class="card month"><div class="monthbar"><h2>'+dateString(month,{month:'long',year:'numeric'})+'</h2><div class="actions">'+button('today','Today',null,'secondary compact')+square('prev','Previous month',ChevronLeft)+square('next','Next month',ChevronRight)+'</div></div>'+
     '<div class="week">'+['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(s=>'<span>'+s+'</span>').join('')+'</div><div class="grid">'+cells+'</div>'+
-    '<footer><span class="key knowledge"><i></i>Engineering lesson</span><span class="key news"><i></i>Tech news</span><span class="key approved"><i></i>Approved</span></footer></section>'+
+    '<footer><span class="key knowledge"><i></i>Lesson</span><span class="key news"><i></i>Tech news</span><span class="key approved"><i></i>Approved</span></footer></section>'+
     '<aside class="rail"><section class="card upcoming"><h2>Up next</h2>'+upcoming.map(day=>{
       const p=byDate(day), t=p?.topic||topic(day);
       return '<button class="uprow" data-do="'+(p?'post:'+p.id:'new:'+day)+'"><span class="datebox">'+dateString(day,{month:'short'})+'<b>'+Number(day.slice(-2))+'</b></span><span class="upinfo">'+topicTag(t)+'<small>'+dateString(day,{weekday:'short'})+' · 9:00 AM</small>'+(p?chip(p):'')+'</span>'+icon(ChevronRight,16)+'</button>';
@@ -159,8 +160,9 @@ function composer(writer){
     button('ai','AI writer',Sparkles,'quiet compact')+'</div>'+
     '<section id="ai" '+(writer?'':'hidden')+'><div class="line"><label for="notes">Topic &amp; source notes</label>'+
     square('ai','Collapse AI writer',ChevronUp)+'</div>'+
-    '<textarea id="notes" rows="3" maxlength="2900" placeholder="When should a Redis session expire? Include any facts or source text here."></textarea>'+
+    '<textarea id="notes" rows="3" maxlength="2900"></textarea>'+
     '<div class="notesHelp"><small>AI cannot open links.</small>'+button('useText','Use post text',FileText,'quiet compact')+'</div>'+
+    '<label>Your perspective (optional)<input id="perspective" maxlength="240" placeholder="A team lead writing to new managers"></label>'+
     '<div class="aiActions"><select id="writingStyle" aria-label="Writing style">'+
     styles.map(([key,title])=>'<option value="'+key+'">'+title+'</option>').join('')+'</select>'+
     button('write','Generate draft',Sparkles,'dark')+'</div></section>'+
@@ -168,22 +170,19 @@ function composer(writer){
     button('format','Format post',WandSparkles,'quiet compact')+'<span class="divider"></span>'+
     square('bullets','Bulleted list',List)+square('numbered','Numbered list',ListOrdered)+
     square('hashtag','Insert hashtag',Hash)+square('undoEdit','Undo last change',Undo2)+'</div>'+
-    '<textarea id="body" maxlength="2900" rows="10" placeholder="Start with a question or a problem your readers recognise…"></textarea>'+
+    '<textarea id="body" maxlength="2900" rows="10" placeholder="What would you like to share?"></textarea>'+
     '<div class="editorMeta"><small id="words"></small><small id="length"></small></div></section>';
 }
 
 function dateControls(){
   const min=iso(at(today)+(at(today)<=now()?dayMs:0)),max=iso(now()+366*dayMs);
   return '<div class="schedule"><label>Post date · 9 AM IST<input type="date" id="day" required min="'+min+'" max="'+max+'" value="'+selectedDate+'"></label>'+
-    '<label>Post type<select id="kind"><option value="knowledge">Lesson</option><option value="news">Tech news</option></select></label></div>';
+    '<label>Post type<select id="kind">'+typeOptions()+'</select></label></div>';
 }
 function postTopic(){return $('kind')?.value||editingPost?.topic||topic(selectedDate)||'knowledge'}
 function syncDate(){
   selectedDate=$('day').value;
-  const fixed=topic(selectedDate);
   const taken=byDate(selectedDate);
-  $('kind').disabled=!!fixed;
-  if(fixed)$('kind').value=fixed;
   $('day').setCustomValidity(taken&&taken.id!==editingPost?.id?'A post already exists on this date.':'');
   $('feedback').textContent=$('day').validationMessage;
 }
@@ -308,10 +307,20 @@ function openPost(p=null,day='',writer=false,edit=false){
     body.oninput=()=>{dirty=true;undoText=null;updatePreview(body.value);$('feedback').textContent=''};
     $('notes').oninput=()=>{dirty=true};
     if($('day')){
-      $('kind').value=p?.topic||'knowledge';syncDate();
-      $('day').onchange=()=>{dirty=true;syncDate();renderArt(body.value)};
-      $('kind').onchange=()=>{dirty=true;renderArt(body.value)};
+      $('kind').value=p?.topic||topic(selectedDate)||'knowledge';syncDate();
+      let chosen=!!p;
+      $('day').onchange=()=>{
+        dirty=true;syncDate();
+        if(!chosen&&!body.value&&!$('notes').value){
+          $('kind').value=topic(selectedDate)||'knowledge';
+          $('notes').placeholder=typeHint(postTopic());
+        }
+        renderArt(body.value);
+      };
+      $('kind').onchange=()=>{chosen=true;dirty=true;$('notes').placeholder=typeHint(postTopic());renderArt(body.value)};
     }
+    $('notes').placeholder=typeHint(postTopic());
+    $('perspective').oninput=()=>{dirty=true};
     if(writer&&p)$('notes').value=p.body;
   }
   if($('artMode')){
@@ -344,7 +353,7 @@ async function modify(key){
   if(key==='write'&&$('body').value.trim()&&!confirm(p?.state==='approved'?'Withdraw approval now and generate a new draft? You will need to approve again even if generation fails.':'Replace the editor text with a new draft? The saved version will stay unchanged until you save.'))return;
   if(key==='approve'&&!p.test&&!confirm('Approve this post '+($('artMode').value==='none'?'without an image':'with the previewed image')+' for '+dateString(p.day)+' at 9 AM IST?'))return;
   waiting=true;
-  const buttons=panel.querySelectorAll('button,textarea,select');
+  const buttons=panel.querySelectorAll('button,textarea,select,input');
   buttons.forEach(b=>b.disabled=true);
   $('feedback').textContent=key==='write'?'Drafting…':'Saving…';
   try{
@@ -357,7 +366,7 @@ async function modify(key){
         panel.querySelector('.note').textContent='Approval withdrawn. Review and approve again before publishing.';
         render();
       }
-      const result=await api('generate',{id:p?.id,notes:$('notes').value,topic:postTopic(),style:$('writingStyle').value});
+      const result=await api('generate',{id:p?.id,notes:$('notes').value,perspective:$('perspective').value,topic:postTopic(),style:$('writingStyle').value});
       undoText=$('body').value||null;
       dirty=true;
       $('body').value=result.body;updatePreview(result.body);
@@ -380,7 +389,7 @@ async function modify(key){
     else panel.close();
     if(key!=='save')notify(({save:'Draft saved. Approval required.',approve:row.test?'Practice approval recorded.':'Post approved for 9 AM IST.',reject:'Post rejected.',withdraw:'Approval withdrawn.'})[key]);
   }catch(e){if(panel.open)$('feedback').textContent=e.message;else notify(e.message)}
-  finally{waiting=false;buttons.forEach(b=>b.disabled=b.id==='kind'&&!!topic(selectedDate))}
+  finally{waiting=false;buttons.forEach(b=>b.disabled=false)}
 }
 document.addEventListener('click',async e=>{
   const target=e.target.closest('[data-do]');

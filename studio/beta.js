@@ -1,6 +1,8 @@
 import {owner,allow,random,error,json} from './auth.js';
 import {publish} from './beta-publish.js';
-import {complete,guidance} from './writer.js';
+import {complete} from './writer.js';
+import {instructions,formatPost} from './post.js';
+import {validType} from './post-types.js';
 
 const root='https://studio.adityakr1108.tech/beta', callback=root+'/callback';
 const loginCookie='__Host-beta-login', sessionCookie='__Host-beta-session';
@@ -95,7 +97,7 @@ async function finish(req,env,params){
   ]);
   return saved.results.length?redirect('',raw,seconds):redirect('invite');
 }
-const fields='id,day,body,mode,version,status,modified';
+const fields='id,day,body,mode,topic,version,status,modified';
 const changed=()=>error('This draft changed or is no longer available. Reload your calendar.',409);
 function valid(day){
   const time=Date.parse(day+'T00:00:00Z');
@@ -107,7 +109,8 @@ async function memberAction(env,s,action,data){
     if(!/^\d{4}-\d\d$/.test(data.month)||!valid(data.month+'-01'))return error('Choose a valid month.');
     const {results}=await db.prepare('SELECT '+fields+' FROM beta_posts WHERE member=? AND day BETWEEN ? AND ? ORDER BY day')
       .bind(s.member,data.month+'-01',data.month+'-31').all();
-    return json({name:s.name,tag:s.tag,posts:results});
+    const recent=await db.prepare('SELECT topic FROM beta_posts WHERE member=? ORDER BY modified DESC,rowid DESC LIMIT 1').bind(s.member).first();
+    return json({name:s.name,tag:s.tag,posts:results,defaultType:recent?.topic||'custom'});
   }
   if(data.tag!==s.tag)return error('Your account changed. Refresh before continuing.',403);
   if(action==='logout'||action==='disconnect'){
@@ -117,23 +120,28 @@ async function memberAction(env,s,action,data){
     }else await db.prepare('DELETE FROM beta_sessions WHERE id=?').bind(s.id).run();
     return json({ok:true},200,[cookie(sessionCookie,'',0)]);
   }
+  if(data.topic!==undefined&&!validType(data.topic))return error('Choose a valid post type.');
   if(action==='write'){
+    if(data.perspective!==undefined&&(typeof data.perspective!=='string'||data.perspective.length>240))return error('Use up to 240 characters for your perspective.');
     if(typeof data.notes!=='string'||data.notes.trim().length<20||data.notes.length>2900)
       return error('Add 20–2900 characters of source notes.');
     if(!await allow(db,'beta-write:'+s.member,hour,8)||!await allow(db,'beta-ai',hour,60))
       return error('Writing limit reached. You can still write manually.',429);
-    const body=await complete(env.AI,'Draft a short plain text LinkedIn post based only on the notes. Do not invent personal experiences or links. '+guidance,{notes:data.notes});
+    const url=data.notes.match(/https:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,;]+$/,'');
+    const text=await complete(env.AI,instructions('auto',data.topic),{notes:data.notes,perspective:data.perspective});
+    if(text==='SKIP'||/https?:\/\/|www\./i.test(text))return error('Add more facts or an example and try again.',422);
+    const body=formatPost(text)+(url?'\n\nSource: '+url:'');
     if(body.length>2900)return error('Shorten the notes and try again.');
     return json({body});
   }
   if(action==='save'){
     if(typeof data.body!=='string'||!data.body.trim()||data.body.length>2900||
        typeof data.day!=='string'||!valid(data.day)||!['auto','none','cover'].includes(data.mode))return error('Check the date, text and image choice.');
-    const args=[data.day,data.body.trim(),data.mode,Date.now()];
+    const args=[data.day,data.body.trim(),data.mode,data.topic??null,Date.now()];
     const row=data.id?
-      await db.prepare("UPDATE OR IGNORE beta_posts SET day=?,body=?,mode=?,modified=?,version=version+1 WHERE id=? AND member=? AND version=? AND status='draft' RETURNING "+fields)
+      await db.prepare("UPDATE OR IGNORE beta_posts SET day=?,body=?,mode=?,topic=COALESCE(?,topic),modified=?,version=version+1 WHERE id=? AND member=? AND version=? AND status='draft' RETURNING "+fields)
         .bind(...args,data.id,s.member,data.version).first():
-      await db.prepare('INSERT OR IGNORE INTO beta_posts(day,body,mode,modified,id,member) VALUES(?,?,?,?,?,?) RETURNING '+fields)
+      await db.prepare("INSERT OR IGNORE INTO beta_posts(day,body,mode,topic,modified,id,member) VALUES(?,?,?,COALESCE(?,'knowledge'),?,?,?) RETURNING "+fields)
         .bind(...args,crypto.randomUUID(),s.member).first();
     return row?json({row}):error('Date already taken or draft changed. Reload your calendar.',409);
   }
