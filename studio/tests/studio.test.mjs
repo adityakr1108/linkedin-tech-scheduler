@@ -8,7 +8,8 @@ function setup(t){
   const sql=new DatabaseSync(':memory:');
   t.after(()=>sql.close());
   sql.exec(readFileSync('schema.sql','utf8'));
-  sql.exec("CREATE TABLE reviews (id TEXT PRIMARY KEY,day TEXT,topic TEXT,member TEXT,test INTEGER,token_hash TEXT,deadline INTEGER,source TEXT,body TEXT,version INTEGER DEFAULT 1,state TEXT DEFAULT 'pending');");
+  sql.exec("CREATE TABLE reviews (id TEXT PRIMARY KEY,day TEXT,topic TEXT,member TEXT,test INTEGER,token_hash TEXT,deadline INTEGER,source TEXT,body TEXT,visual TEXT,visual_mode TEXT DEFAULT 'auto',version INTEGER DEFAULT 1,state TEXT DEFAULT 'pending');");
+  sql.exec('CREATE UNIQUE INDEX one_live_review ON reviews(day) WHERE test=0');
   let now=Date.parse('2026-12-27T15:00:00+05:30'),code='';
   t.mock.method(Date,'now',()=>now);
   function prepare(q){
@@ -68,21 +69,44 @@ test('protects changes against other origins, session expiry and missing authent
 });
 test('creates pending slots, prevents duplicates and requires new approval after every edit',async t=>{
   const x=setup(t),{cookie}=await x.signIn(),day='2026-12-28';
-  const invoke=(action,input)=>x.call(action,input,cookie);
+  const invoke=(action,input)=>x.call(action,{mode:'none',visual:'none',...input},cookie);
   const draft={day,body:'Initial copy',state:'approved'};
-  assert.equal((await invoke('create',{...draft,day:'2026-12-29'})).code,400);
+  assert.equal((await invoke('create',{...draft,day:'2026-12-26'})).code,400);
   const {data:{row}}=await invoke('create',draft);
   assert.equal(row.state,'pending');assert.equal(row.topic,'knowledge');assert.equal(row.token_hash,undefined);
   assert.equal((await invoke('create',draft)).code,409);
-  assert.equal((await invoke('approve',{id:day,version:1,body:'Injected'})).data.row.body,draft.body);
-  assert.equal((await invoke('edit',{id:day,version:2,body:'Revised'})).data.row.state,'pending');
-  assert.equal((await invoke('approve',{id:day,version:1})).code,409);
-  assert.equal((await invoke('approve',{id:day,version:3})).data.row.body,'Revised');
-  assert.equal((await invoke('withdraw',{id:day,version:4})).data.row.state,'pending');
-  assert.equal((await invoke('reject',{id:day,version:5})).data.row.state,'rejected');
-  assert.equal((await invoke('approve',{id:day,version:6})).code,409);
-  assert.equal((await invoke('create',{...draft,day:'2026-12-31'})).data.row.topic,'news');
+  assert.equal((await invoke('approve',{id:row.id,version:1,body:'Injected'})).data.row.body,draft.body);
+  assert.equal((await invoke('edit',{id:row.id,version:2,body:'Revised'})).data.row.state,'pending');
+  assert.equal((await invoke('approve',{id:row.id,version:1})).code,409);
+  assert.equal((await invoke('approve',{id:row.id,version:3})).data.row.body,'Revised');
+  assert.equal((await invoke('withdraw',{id:row.id,version:4})).data.row.state,'pending');
+  assert.equal((await invoke('reject',{id:row.id,version:5})).data.row.state,'rejected');
+  assert.equal((await invoke('approve',{id:row.id,version:6})).code,409);
+  const future=(await invoke('create',{...draft,day:'2026-12-31'})).data.row;
+  assert.equal(future.topic,'news');
   x.advance(86400000*4);
   const renewed=await x.signIn();
-  assert.equal((await x.call('approve',{id:'2026-12-31',version:1},renewed.cookie)).code,409);
+  assert.equal((await x.call('approve',{id:future.id,version:1,mode:'none',visual:'none'},renewed.cookie)).code,409);
+});
+
+test('custom dates preserve a single approved visual and a move invalidates approval',async t=>{
+  const x=setup(t),{cookie}=await x.signIn();
+  const call=(action,input)=>x.call(action,input,cookie);
+  const first={day:'2026-12-29',body:'How do you use Redis?',topic:'news'};
+  const {data:{row}}=await call('create',first);
+  assert.equal(row.topic,'news');
+  assert.equal(row.deadline,Date.parse('2026-12-29T09:00:00+05:30'));
+  const ref={id:row.id,version:1};
+  assert.equal((await call('approve',ref)).code,400);
+  assert.equal((await call('approve',{...ref,visual:'broken'})).code,400);
+  const visual=btoa('\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x04\xb0\x00\x00\x02\xf8'+'x'.repeat(210)+'\x00\x00\x00\x00IEND\xaeB\x60\x82');
+  assert.equal((await call('approve',{...ref,visual})).data.row.has_visual,1);
+  assert.equal((await call('image',{...ref,version:2})).data.visual,visual);
+  await call('create',{...first,day:'2026-12-30'});
+  assert.equal((await call('edit',{...ref,...first,version:2,day:'2026-12-30'})).code,409);
+  const moved=(await call('edit',{...ref,...first,version:2,day:'2027-01-02'})).data.row;
+  assert.equal(moved.has_visual,0);
+  assert.equal(moved.state,'pending');
+  assert.equal(moved.day,'2027-01-02');
+  assert.equal((await call('approve',{...ref,visual})).code,409);
 });

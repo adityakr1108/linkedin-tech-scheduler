@@ -1,23 +1,24 @@
+import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
 import { owner, login, allow, random, json, error } from './auth.js';
 
 const ORIGIN='https://studio.adityakr1108.tech';
 const security = {
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   'Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff',
   'X-Robots-Tag':'noindex, nofollow','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
   'Strict-Transport-Security':'max-age=31536000','Cache-Control':'no-store'
 };
-const columns='id,day,topic,test,deadline,body,version,state';
+const columns='id,day,topic,test,deadline,body,version,state,visual_mode,visual IS NOT NULL AS has_visual';
 const changed=()=>error('The post changed or closed. Refresh and review the latest version.',409);
 const valid=text=>typeof text==='string'&&text.trim()&&text.length<=2900&&!/[\x00-\x09\x0b-\x1f\u202a-\u202e]/.test(text);
 
-export function slot(day,now){
+export function slot(day,now,kind){
   if(typeof day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(day))return null;
   const deadline=Date.parse(day+'T09:00:00+05:30');
   if(!Number.isFinite(deadline)||deadline<=now||deadline>now+366*86400000)return null;
   const date=new Date(deadline);
-  const topic=({1:'knowledge',4:'news'})[date.getUTCDay()];
+  const topic=({1:'knowledge',4:'news'})[date.getUTCDay()]||(kind==='news'?'news':'knowledge');
   return topic&&date.toISOString().slice(0,10)===day?{deadline,topic}:null;
 }
 
@@ -43,20 +44,42 @@ export async function content(env,action,data){
     return json({posts:results,now:Date.now()});
   }
   if(action==='generate')return generate(env,data);
+  if(action==='image'){
+    const row=await db.prepare('SELECT visual FROM reviews WHERE id=? AND version=? AND member=?')
+      .bind(data.id,data.version,member).first();
+    return row?.visual?json(row):changed();
+  }
+  const mode=data.mode??'auto';
+  if(!['auto','none','cover'].includes(mode))return error('Choose a valid visual style.');
   if(action==='create'){
-    const s=slot(data.day,Date.now());
-    if(!s||!valid(data.body))return error('Choose a future Monday or Thursday and enter 1–2900 characters.');
+    const s=slot(data.day,Date.now(),data.topic);
+    if(!s||!valid(data.body))return error('Choose a future date at 9 AM IST and enter 1–2900 characters.');
     const source={title:'Studio draft',evidence:data.body,url:''};
-    const row=await db.prepare("INSERT INTO reviews(id,day,topic,member,test,token_hash,deadline,source,body) VALUES(?,?,?,?,0,?,?,?,?) ON CONFLICT DO NOTHING RETURNING "+columns)
-      .bind(data.day,data.day,s.topic,member,'studio-'+random(),s.deadline,JSON.stringify(source),data.body).first();
+    const row=await db.prepare("INSERT INTO reviews(id,day,topic,member,test,token_hash,deadline,source,body,visual_mode) VALUES(?,?,?,?,0,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING "+columns)
+      .bind(crypto.randomUUID(),data.day,s.topic,member,'studio-'+random(),s.deadline,JSON.stringify(source),data.body,mode).first();
     return row?json({row},201):error('There is already a post for that date. Open it to make changes.',409);
   }
   if(!['edit','approve','reject','withdraw'].includes(action)||typeof data.id!=='string'||!Number.isInteger(data.version))return error('Invalid operation.');
   if(action==='edit'&&!valid(data.body))return error('Enter 1–2900 characters without tabs.');
   const from=action==='approve'?"state='pending'":action==='withdraw'?"state='approved'":"state IN ('pending','approved')";
   const to={edit:'pending',approve:'approved',reject:'rejected',withdraw:'pending'}[action];
-  const row=await db.prepare('UPDATE reviews SET state=?,body=COALESCE(?,body),version=version+1 WHERE member=? AND id=? AND version=? AND deadline>? AND '+from+' RETURNING '+columns)
-    .bind(to,action==='edit'?data.body:null,member,data.id,data.version,Date.now()).first();
+  const approve=action==='approve',edit=action==='edit';
+  if(approve&&(!validVisual(data.visual)||(mode==='none')!==(data.visual==='none')))
+    return error('Check the attachment before approval. Refresh to try again.');
+  const image=approve&&mode!=='none'?data.visual:null;
+  const target=edit&&data.day?slot(data.day,Date.now(),data.topic):null;
+  if(edit&&data.day&&!target)return error('Choose an available future date at 9 AM IST.');
+  // Moving a draft rotates its email link and makes the next reminder eligible.
+  const row=await db.prepare("UPDATE OR IGNORE reviews SET state=?,body=COALESCE(?,body),version=version+1,"+
+    "visual=?,visual_mode=COALESCE(?,visual_mode),"+
+    "token_hash=CASE WHEN test=0 AND day<>? THEN ? ELSE token_hash END,"+
+    "day=CASE WHEN test=0 THEN COALESCE(?,day) ELSE day END,"+
+    "topic=CASE WHEN test=0 THEN COALESCE(?,topic) ELSE topic END,"+
+    "deadline=CASE WHEN test=0 THEN COALESCE(?,deadline) ELSE deadline END "+
+    "WHERE member=? AND id=? AND version=? AND deadline>? AND "+from+" RETURNING "+columns)
+    .bind(to,edit?data.body:null,image,approve||edit?mode:null,target?data.day:null,'studio-'+random(),
+      target?data.day:null,target?.topic??null,target?.deadline??null,member,data.id,data.version,Date.now()).first();
+  if(!row&&target)return error('Date taken or post changed. Refresh and check the calendar.',409);
   return row?json({row}):changed();
 }
 
@@ -71,7 +94,7 @@ async function handle(req,env){
   }
   if(req.method!=='POST'||req.headers.get('origin')!==ORIGIN||
     req.headers.get('content-type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
-  if(Number(req.headers.get('Content-Length'))>24000)return error('Request too large.',413);
+  if(Number(req.headers.get('Content-Length'))>(action==='approve'?750000:24000))return error('Request too large.',413);
   const data=await req.json().catch(()=>null);
   if(!data||typeof data!=='object'||Array.isArray(data))return error('Invalid request.');
   if(['request','verify','logout'].includes(action))return login(req,env,action,data);

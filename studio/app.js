@@ -1,5 +1,6 @@
+import {drawVisual,snapshot} from './visual.js';
 import { formatPost, styles } from './post.js';
-import {CalendarDays, ChevronUp, ListOrdered, Hash, Undo2, Monitor, Smartphone, ThumbsUp, MessageSquare, Repeat2, Send, CheckCheck, Clock3, X, ChevronLeft, ChevronRight, Plus, ArrowRight, ArrowLeft, Sparkles, WandSparkles, FileText, LogOut, RefreshCw, Mail, LockKeyhole, Check, Globe2, Search, BookOpen, Newspaper, PenLine, ClipboardCheck, CalendarClock, ShieldCheck, Copy, Ellipsis, Menu, Archive, List, FlaskConical} from 'lucide';
+import {Image as ImageIcon, CalendarDays, ChevronUp, ListOrdered, Hash, Undo2, Monitor, Smartphone, ThumbsUp, MessageSquare, Repeat2, Send, CheckCheck, Clock3, X, ChevronLeft, ChevronRight, Plus, ArrowRight, ArrowLeft, Sparkles, WandSparkles, FileText, LogOut, RefreshCw, Mail, LockKeyhole, Check, Globe2, Search, BookOpen, Newspaper, PenLine, ClipboardCheck, CalendarClock, ShieldCheck, Copy, Ellipsis, Menu, Archive, List, FlaskConical} from 'lucide';
 
 const $=id=>document.getElementById(id);
 const app=$('app'), panel=$('panel');
@@ -28,7 +29,7 @@ function slotDates(limit=60){
   const days=[];
   for(let i=0;days.length<limit&&i<366;i++){
     const day=iso(at(today)+i*dayMs);
-    if(topic(day)&&at(day)>now()&&at(day)<=now()+366*dayMs) days.push(day);
+    if((topic(day)||byDate(day))&&at(day)>now()&&at(day)<=now()+366*dayMs) days.push(day);
   }
   return days;
 }
@@ -105,7 +106,7 @@ function render(){
   app.innerHTML='<div class="shell"><aside class="sidebar">'+logo+'<div class="channel">'+li+'<span>LinkedIn<small>Personal profile</small></span></div><h4>Workspace</h4><nav>'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav><h4>Tools</h4><nav>'+button('generate','AI writer',Sparkles,'navitem')+nav('tests')+'</nav>'+
     '<div class="profile">'+avatar+'<span>Aditya Kumar<small>Owner</small></span>'+square('logout','Sign out',LogOut)+'</div></aside>'+
     '<button aria-label="Close navigation" class="shade" data-do="menu"></button><main class="main"><div class="crumb"><div class="mobileMenu">'+square('menu','Open navigation',Menu)+'</div><span>Studio</span>'+icon(ChevronRight,14)+'<strong>'+views[route][0]+'</strong><div class="tools">'+icon(Clock3,15)+' <span>India Standard Time</span> IST '+square('refresh','Refresh posts',RefreshCw)+'</div></div>'+
-    '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?'Mondays and Thursdays at 9:00 AM IST.':({queue:'Review drafts before the 9:00 AM publishing window.',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Practice reviews expire after one hour and can never publish.'}[route]))+'</p></div>'+
+    '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?'Monday & Thursday at 9 AM IST · Pick any open date for an extra post.':({queue:'Review drafts before the 9:00 AM publishing window.',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Practice reviews expire after one hour and can never publish.'}[route]))+'</p></div>'+
     '<div class="actions">'+button('generate','Generate with AI',Sparkles,'secondary')+button('new','New post',Plus,'primary')+'</div></header>'+
     (calendar?calendarView():postList())+'</section></main></div>';
   if(!calendar){$('search').oninput=filter;filter()}
@@ -117,10 +118,10 @@ function calendarView(){
   let cells='';
   for(let i=0;i<weeks*7;i++){
     const day=iso(start+i*dayMs), p=byDate(day), kind=topic(day), future=at(day)>now();
-    const free=kind&&future&&!p&&slot(day);
+    const free=future&&!p&&slot(day);
     const cls='cell '+(day===today?'today ':'')+(day.slice(0,7)!==month.slice(0,7)?'other ':'')+(p||free?'enabled':'');
-    const tag=p||free?'<span class="event '+(p?'real '+state(p).toLowerCase():kind)+'">'+(p?icon(state(p)==='Pending'?Clock3:state(p)==='Rejected'?X:Check,13):'<i></i>')+'<span>'+(p?state(p):short(kind))+'</span></span>':'';
-    cells+='<button type="button" class="'+cls+'" '+(p||free?'data-do="'+(p?'post:'+p.id:'new:'+day)+'"':'disabled')+' title="'+dateString(day)+(p?' · '+state(p):free?' · Create '+name(kind):'')+'"><span class="number">'+Number(day.slice(-2))+'</span>'+tag+'</button>';
+    const tag=p||(free&&kind)?'<span class="event '+(p?'real '+state(p).toLowerCase():kind)+'">'+(p?icon(state(p)==='Pending'?Clock3:state(p)==='Rejected'?X:Check,13):'<i></i>')+'<span>'+(p?state(p):short(kind))+'</span></span>':'';
+    cells+='<button type="button" class="'+cls+'" '+(p||free?'data-do="'+(p?'post:'+p.id:'new:'+day)+'"':'disabled')+' title="'+dateString(day)+(p?' · '+state(p):free?' · Create '+(kind?name(kind):'custom post'):'')+'"><span class="number">'+Number(day.slice(-2))+'</span>'+tag+'</button>';
   }
   const upcoming=slotDates(20).filter(day=>byDate(day)?.state!=='rejected').slice(0,4);
   const pending=posts.filter(p=>!p.test&&state(p)==='Pending').sort((a,b)=>a.deadline-b.deadline);
@@ -128,7 +129,7 @@ function calendarView(){
     '<div class="week">'+['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(s=>'<span>'+s+'</span>').join('')+'</div><div class="grid">'+cells+'</div>'+
     '<footer><span class="key knowledge"><i></i>Engineering lesson</span><span class="key news"><i></i>Tech news</span><span class="key approved"><i></i>Approved</span></footer></section>'+
     '<aside class="rail"><section class="card upcoming"><h2>Up next</h2>'+upcoming.map(day=>{
-      const p=byDate(day), t=topic(day);
+      const p=byDate(day), t=p?.topic||topic(day);
       return '<button class="uprow" data-do="'+(p?'post:'+p.id:'new:'+day)+'"><span class="datebox">'+dateString(day,{month:'short'})+'<b>'+Number(day.slice(-2))+'</b></span><span class="upinfo">'+topicTag(t)+'<small>'+dateString(day,{weekday:'short'})+' · 9:00 AM</small>'+(p?chip(p):'')+'</span>'+icon(ChevronRight,16)+'</button>';
     }).join('')+'</section><section class="card reviewbox"><h2>Review queue <span>'+pending.length+'</span></h2>'+
     (pending.length?'<p>'+esc(pending[0].body.slice(0,100))+'…</p>'+button('view:queue','Review drafts',ArrowRight,'secondary compact'):
@@ -167,16 +168,49 @@ function composer(writer){
     '<div class="editorMeta"><small id="words"></small><small id="length"></small></div></section>';
 }
 
+function dateControls(){
+  const min=iso(at(today)+(at(today)<=now()?dayMs:0)),max=iso(now()+366*dayMs);
+  return '<div class="schedule"><label>Post date · 9 AM IST<input type="date" id="day" required min="'+min+'" max="'+max+'" value="'+selectedDate+'"></label>'+
+    '<label>Post type<select id="kind"><option value="knowledge">Lesson</option><option value="news">Tech news</option></select></label></div>';
+}
+function postTopic(){return $('kind')?.value||editingPost?.topic||topic(selectedDate)||'knowledge'}
+function syncDate(){
+  selectedDate=$('day').value;
+  const fixed=topic(selectedDate);
+  const taken=byDate(selectedDate);
+  $('kind').disabled=!!fixed;
+  if(fixed)$('kind').value=fixed;
+  $('day').setCustomValidity(taken&&taken.id!==editingPost?.id?'A post already exists on this date.':'');
+  $('feedback').textContent=$('day').validationMessage;
+}
+function artPicker(){
+  return '<div class="artOptions"><label for="artMode">Attachment</label><select id="artMode">'+
+    '<option value="auto">Auto · diagram or cover</option><option value="cover">Headline cover</option><option value="none">Text only</option></select>'+
+    button('seeArt','View image',ImageIcon,'secondary compact')+'</div>';
+}
+function renderArt(value){
+  const canvas=$('visual'),mode=$('artMode')?.value;
+  canvas.hidden=!mode||mode==='none'||!value.trim();
+  if($('artMode'))panel.querySelector('[data-do="seeArt"]').hidden=canvas.hidden;
+  if(!canvas.hidden)drawVisual(canvas,value,postTopic(),mode);
+  const thumb=$('thumbnail');
+  if(thumb){
+    thumb.hidden=canvas.hidden;
+    if(!canvas.hidden)thumb.getContext('2d').drawImage(canvas,0,0,thumb.width,thumb.height);
+  }
+}
+
 function feedCard(){
   return '<div class="preview"><div class="line"><span>'+li+' LinkedIn preview</span>'+
     '<div class="devices">'+square('desktop','Desktop preview',Monitor)+square('phone','Phone preview',Smartphone)+'</div></div>'+
     '<section class="social"><div class="socialhead">'+avatar+
     '<div><strong>Aditya Kumar</strong><small>Backend Developer</small><small>Just now · '+icon(Globe2,12)+'</small></div>'+icon(Ellipsis)+'</div>'+
-    '<div id="text" dir="auto"></div><div class="socialActions" aria-hidden="true">'+
+    '<div id="text" dir="auto"></div><canvas id="visual" role="img" hidden></canvas><img id="archivedArt" alt="Approved attachment" hidden><div class="socialActions" aria-hidden="true">'+
     [[ThumbsUp,'Like'],[MessageSquare,'Comment'],[Repeat2,'Repost'],[Send,'Send']].map(([sym,label])=>'<span>'+icon(sym,17)+label+'</span>').join('')+'</div></section></div>';
 }
 
 function updatePreview(value){
+  renderArt(value);
   const text=$('text');
   text.replaceChildren();
   text.classList.toggle('emptyText',!value.trim());
@@ -245,17 +279,18 @@ function formatSelection(action){
 let editingPost,dirty=false,selectedDate;
 function openPost(p=null,day='',writer=false,edit=false){
   const choices=slotDates(110).filter(d=>!byDate(d));
-  if(!p&&!choices.length){notify('No open publishing slots this year.');return}
-  selectedDate=p?.day||day||choices[0];
+  selectedDate=p?.day||day||choices[0]||iso(at(today)+dayMs);
   const editable=!p||edit, active=p&&isOpen(p);
   editingPost=p; dirty=false;undoText=null;
   const title=editable?(p?'Edit post':writer?'AI writer':'New post'):p.test?'Practice draft':'Post details';
-  const choose='<label for="day">Publishing slot</label><select id="day">'+choices.map(d=>'<option value="'+d+'" '+(d===selectedDate?'selected':'')+'>'+dateString(d,{weekday:'short',day:'numeric',month:'short',year:'numeric'})+' · '+short(topic(d))+' · 9 AM</option>').join('')+'</select>';
+  const choose=dateControls();
   panel.innerHTML='<div class="paneltitle"><h2>'+title+'</h2>'+square('close','Close',X)+'</div>'+
     '<div class="paneTabs">'+button('compose',editable?'Write':'Details',PenLine)+button('show','Preview',Globe2)+'</div>'+
-    '<div class="split"><div class="formside">'+(p?'<div class="line">'+topicTag(p.topic)+chip(p)+'</div><h3>'+dateString(p.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</h3><p>'+(p.test?'Test only · Cannot publish':'9:00 AM IST · Version '+p.version)+'</p>':choose)+
+    '<div class="split"><div class="formside">'+(p&&(!editable||p.test)?'<div class="line">'+topicTag(p.topic)+chip(p)+'</div><h3>'+dateString(p.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</h3><p>'+(p.test?'Test only · Cannot publish':'9:00 AM IST · Version '+p.version)+'</p>':choose)+
+    (editable||p.state==='pending'?artPicker():'')+
     (editable?composer(writer)+'<p class="note">'+(p?.state==='approved'?'Saving clears your approval. ':'')+'Check the preview and save before approving. Verify any AI-generated claims.</p>':
-    '<p class="note">'+(active?(p.state==='approved'?'This version is approved. Withdraw approval to put it back in the queue.':'Review the exact text in the preview. Only an approved version can publish.'):'This version is read-only.')+'</p>'+
+    (p.state==='pending'?'<canvas id="thumbnail" width="900" height="570" aria-hidden="true" hidden></canvas>':'')+
+    '<p class="note">'+(active?(p.state==='approved'?'This version is approved. Withdraw approval to put it back in the queue.':'Check the words and attachment before approving this version.'):'This version is read-only.')+'</p>'+
     (p.state==='claimed'?'<p>LinkedIn receipt unconfirmed. Check your profile before reposting.</p>':'')+
     button('copy','Copy post',Copy,'secondary compact'))+'</div>'+
     feedCard()+'</div>'+
@@ -268,8 +303,21 @@ function openPost(p=null,day='',writer=false,edit=false){
     body.value=p?.body||'';
     body.oninput=()=>{dirty=true;undoText=null;updatePreview(body.value);$('feedback').textContent=''};
     $('notes').oninput=()=>{dirty=true};
-    if($('day'))$('day').onchange=e=>selectedDate=e.target.value;
+    if($('day')){
+      $('kind').value=p?.topic||'knowledge';syncDate();
+      $('day').onchange=()=>{dirty=true;syncDate();renderArt(body.value)};
+      $('kind').onchange=()=>{dirty=true;renderArt(body.value)};
+    }
     if(writer&&p)$('notes').value=p.body;
+  }
+  if($('artMode')){
+    $('artMode').value=p?.visual_mode||'auto';
+    $('artMode').onchange=()=>{if(editable)dirty=true;renderArt($('body')?.value??p.body)};
+  }else if(p?.has_visual){
+    const img=$('archivedArt');
+    api('image',{id:p.id,version:p.version}).then(({visual})=>{
+      img.src='data:image/png;base64,'+visual;img.hidden=false;
+    }).catch(()=>{if(img.isConnected)$('feedback').textContent='Unable to load the approved image. Refresh to retry.'});
   }
   displayPane(!editable,false);
   updatePreview(p?.body||'');
@@ -286,10 +334,11 @@ panel.addEventListener('cancel',e=>{e.preventDefault();closePanel()});
 async function modify(key){
   if(waiting)return;
   const p=editingPost;
+  if(key==='save'&&$('day')){syncDate();if(!$('day').reportValidity()){displayPane(false,false);return}}
   if(key==='reject'&&!confirm('Reject this post? This decision is final for this slot.'))return;
   if(key==='write'&&$('notes').value.trim().length<15){$('feedback').textContent='Add at least 15 characters of source notes.';return}
   if(key==='write'&&$('body').value.trim()&&!confirm(p?.state==='approved'?'Withdraw approval now and generate a new draft? You will need to approve again even if generation fails.':'Replace the editor text with a new draft? The saved version will stay unchanged until you save.'))return;
-  if(key==='approve'&&!p.test&&!confirm('Approve this exact text for '+dateString(p.day)+' at 9 AM IST?'))return;
+  if(key==='approve'&&!p.test&&!confirm('Approve this post '+($('artMode').value==='none'?'without an image':'with the previewed image')+' for '+dateString(p.day)+' at 9 AM IST?'))return;
   waiting=true;
   const buttons=panel.querySelectorAll('button,textarea,select');
   buttons.forEach(b=>b.disabled=true);
@@ -300,12 +349,11 @@ async function modify(key){
         const {row}=await api('withdraw',{id:p.id,version:p.version});
         Object.assign(p,row);
         posts=posts.map(item=>item.id===p.id?p:item);
-        panel.querySelector('.chip').outerHTML=chip(p);
-        panel.querySelector('.formside h3 + p').textContent=p.test?'Test only · Cannot publish':'9:00 AM IST · Version '+p.version;
+        if(p.test)panel.querySelector('.chip').outerHTML=chip(p);
         panel.querySelector('.note').textContent='Approval withdrawn. Review and approve again before publishing.';
         render();
       }
-      const result=await api('generate',{notes:$('notes').value,topic:p?.topic||topic(selectedDate),style:$('writingStyle').value});
+      const result=await api('generate',{notes:$('notes').value,topic:postTopic(),style:$('writingStyle').value});
       undoText=$('body').value||null;
       dirty=true;
       $('body').value=result.body;updatePreview(result.body);
@@ -317,17 +365,18 @@ async function modify(key){
       return;
     }
     const body=$('body')?.value;
-    const result=await api(key==='save'?(p?'edit':'create'):key,{id:p?.id,version:p?.version,day:selectedDate,body});
+    const result=await api(key==='save'?(p?'edit':'create'):key,{id:p?.id,version:p?.version,day:p?.test?undefined:selectedDate,topic:postTopic(),body,
+      mode:$('artMode')?.value,visual:key==='approve'?snapshot($('visual'),$('artMode').value):undefined});
     dirty=false;
     const row=result.row;
     posts=[row,...posts.filter(a=>a.id!==row.id)].sort((a,b)=>b.day.localeCompare(a.day));
-    if(!p)month=row.day.slice(0,7)+'-01';
+    if(key==='save')month=row.day.slice(0,7)+'-01';
     render();
     if(key==='save'){openPost(row);$('feedback').textContent='Saved for review. Approval required.'}
     else panel.close();
     if(key!=='save')notify(({save:'Draft saved. Approval required.',approve:row.test?'Practice approval recorded.':'Post approved for 9 AM IST.',reject:'Post rejected.',withdraw:'Approval withdrawn.'})[key]);
   }catch(e){if(panel.open)$('feedback').textContent=e.message;else notify(e.message)}
-  finally{waiting=false;buttons.forEach(b=>b.disabled=false)}
+  finally{waiting=false;buttons.forEach(b=>b.disabled=b.id==='kind'&&!!topic(selectedDate))}
 }
 document.addEventListener('click',async e=>{
   const target=e.target.closest('[data-do]');
@@ -353,6 +402,10 @@ document.addEventListener('click',async e=>{
     if(['format','bullets','numbered','hashtag','undoEdit'].includes(action))formatSelection(action);
     if(action==='phone'||action==='desktop')displayPane(panel.classList.contains('showPreview'),action==='phone');
     if(action==='compose'||action==='show')displayPane(action==='show',false);
+    if(action==='seeArt'){
+      displayPane(true,panel.classList.contains('phonePreview'));
+      $('visual').scrollIntoView({block:'center'});
+    }
     if(action==='useText'){
       if($('notes').value.trim()&&!confirm('Replace your notes with the current post text?'))return;
       $('notes').value=$('body').value;$('notes').focus();

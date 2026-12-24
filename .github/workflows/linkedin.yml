@@ -1,9 +1,9 @@
 name: LinkedIn tech posts
 on:
   schedule:
-    # 08:00 IST draft, then start the publishing runner at 08:40 IST.
-    - cron: '30 2 * * 1,4'
-    - cron: '10 3 * * 1,4'
+    # Check for custom dates daily. Only Monday and Thursday generate new drafts.
+    - cron: '30 2 * * *'
+    - cron: '10 3 * * *'
   workflow_dispatch:
     inputs:
       topic:
@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   draft:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.schedule == '30 2 * * 1,4' && vars.PUBLISH_AS != '' && github.run_attempt == 1))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.schedule == '30 2 * * *' && vars.PUBLISH_AS != '' && github.run_attempt == 1))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -51,7 +51,7 @@ jobs:
           fi
 
   publish:
-    if: github.event_name == 'schedule' && github.event.schedule == '10 3 * * 1,4' && github.ref == 'refs/heads/main' && vars.PUBLISH_AS != '' && github.run_attempt == 1
+    if: github.event_name == 'schedule' && github.event.schedule == '10 3 * * *' && github.ref == 'refs/heads/main' && vars.PUBLISH_AS != '' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

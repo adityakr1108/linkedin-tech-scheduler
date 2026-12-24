@@ -10,7 +10,7 @@ import sources
 
 MON = datetime(2026, 12, 28, 3, 30, tzinfo=timezone.utc)
 THU = MON.replace(day=31)
-ENV = {"SCHEDULE": "10 3 * * 1,4", "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
+ENV = {"SCHEDULE": "10 3 * * *", "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": app.REPO,
        "PUBLISH_AS": "member123", "GROQ_API_KEY": "mock", "LINKEDIN_ACCESS_TOKEN": "mock"}
 POST = ("An example of a retried request with a stable key. " * 12).strip()
@@ -36,7 +36,8 @@ class TestSources(TestCase):
     def test_slots(self):
         self.assertEqual(app.slot(MON), ("2026-12-28", "knowledge"))
         self.assertEqual(app.slot(THU), ("2026-12-31", "news"))
-        for time in (MON.replace(day=29), MON.replace(minute=29), THU.replace(hour=7)):
+        self.assertEqual(app.slot(MON.replace(day=29)), ("2026-12-29", "custom"))
+        for time in (MON.replace(minute=29), THU.replace(hour=7)):
             with self.assertRaises(RuntimeError):
                 app.slot(time)
 
@@ -104,13 +105,13 @@ class TestPublishing(TestCase):
 
     def test_live_prepare(self):
         self.api.side_effect = [{"sub": "member123"}, {"reserved":False}, {"history":[]}, {"sent":True}]
-        with patch.dict(os.environ, SCHEDULE="30 2 * * 1,4"), patch("scheduler.reviewed_draft",return_value=(OPTIONS[0],POST)):
+        with patch.dict(os.environ, SCHEDULE="30 2 * * *"), patch("scheduler.reviewed_draft",return_value=(OPTIONS[0],POST)):
             app.send_for_review(MON.replace(hour=2))
         self.assertFalse(self.api.call_args_list[-1].args[2]["test"])
 
     def test_prepared_studio_slot_skips_generation(self):
         self.api.side_effect = [{"sub":"member123"}, {"reserved":True,"sent":True}]
-        with patch.dict(os.environ, SCHEDULE="30 2 * * 1,4"):
+        with patch.dict(os.environ, SCHEDULE="30 2 * * *"):
             app.send_for_review(MON.replace(hour=2))
         self.assertEqual(self.api.call_count,2)
         self.assertEqual(self.api.call_args_list[1].args[2]["action"],"remind")
@@ -214,3 +215,45 @@ class TestPublishing(TestCase):
         with self.assertRaises(RuntimeError):
             app.publish(MON)
         self.assertEqual(self.api.call_count, 2)
+    def test_no_extra_auto_posts(self):
+        self.api.side_effect = [{"sub":"member123"}, {"reserved":False}]
+        with patch.dict(os.environ, SCHEDULE="30 2 * * *"):
+            app.send_for_review(MON.replace(day=29,hour=2))
+        self.assertEqual(self.api.call_count,2)
+
+    def test_custom_image_post(self):
+        today=MON.replace(day=29)
+        self.clock.now.return_value=today
+        asset="urn:li:digitalmediaAsset:xyz"
+        self.api.side_effect=[{"sub":"member123"},{"approved":True,"version":2,"visual":"fixture","body":POST},
+                              "created",{"ok":True}]
+        with patch("scheduler.upload_visual",return_value=asset) as upload:
+            app.publish(today)
+        upload.assert_called_once_with("member123","fixture")
+        payload=self.api.call_args_list[2].args[2]["specificContent"]["com.linkedin.ugc.ShareContent"]
+        self.assertEqual(payload["shareMediaCategory"],"IMAGE")
+        self.assertEqual(payload["media"][0]["media"],asset)
+        self.assertEqual(payload["shareCommentary"]["text"],POST)
+
+    def test_upload_failure_blocks_post(self):
+        self.api.side_effect=[{"sub":"member123"},{"approved":True,"version":2,"visual":"bad!","body":POST}]
+        with self.assertRaises(ValueError):
+            app.publish(MON)
+        self.assertEqual(self.api.call_count,2)
+
+    def test_binary_upload_is_the_preview(self):
+        image = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x04\xb0\x00\x00\x02\xf8" + b"png data" + b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+        encoded = app.base64.b64encode(image).decode()
+        asset = "urn:li:digitalmediaAsset:xyz"
+        url = {"uploadUrl": "https://api.linkedin.com/mediaUpload/test"}
+        receipt = {"value":{"asset":asset,"uploadMechanism":{"com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest":url}}}
+        self.api.side_effect = [receipt, receipt]
+        with patch("scheduler.build_opener") as opener:
+            call = opener.return_value.open
+            call.return_value.__enter__.return_value.status = 201
+            self.assertEqual(app.upload_visual("member123",encoded),asset)
+            self.assertEqual(call.call_args.args[0].data,image)
+            url["uploadUrl"]="https://example.org/mediaUpload/test"
+            with self.assertRaises(RuntimeError):
+                app.upload_visual("member123",encoded)
+            self.assertEqual(call.call_count,1)

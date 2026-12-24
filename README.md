@@ -1,17 +1,20 @@
 # LinkedIn reviews for Aditya Kumar
 
-Monday’s post teaches an engineering lesson. Thursday’s post covers a recent technology announcement. The workflow can publish only the exact text you approve for that day and profile.
+Monday’s post teaches an engineering lesson. Thursday’s post covers a recent technology announcement. The workflow publishes the approved text and attachment for the selected date and profile.
 
 ## [Open Studio](https://studio.adityakr1108.tech)
 
 Use the owner Gmail address and enter the eight-digit sign-in code in the same browser within ten minutes. Each code works once. Sessions last twelve hours. Sign out on shared devices.
 
-- Select an upcoming Monday or Thursday in **Calendar**, or choose **New post**. **Generate with AI** uses the notes you paste. Include source text for news because the writer does not fetch URLs.
+- Select any upcoming date in **Calendar**, or choose **New post** and set the date. All posts run at 9 AM IST. Monday and Thursday keep their regular categories. Other dates accept either category and stay empty unless you create a draft. Moving a draft clears its approval and expires the earlier email link. **Generate with AI** uses the notes you paste. Include source text for news because the writer does not fetch URLs.
+- **Auto** draws a diagram for recognized engineering topics and a branded headline cover for other topics and news. You can select **Headline cover** or **Text only**. View the image in Studio or on the private page linked from the review email. Approval stores the exact PNG shown. Upload failure stops the post. Older text-only approvals stay text-only.
 - Check the LinkedIn preview, select **Save for review**, then **Approve** to schedule that exact version. Saving an edit or regenerating an approved post clears approval. **Withdraw approval** returns a scheduled post to the review queue.
 - Each date holds one post. At 8 AM the scheduler requests a reminder for a saved draft instead of generating another one. Rejecting a draft permanently skips that slot. A post approved in advance stays scheduled until you withdraw it, change it or reject it.
 - **Published** tracks confirmations received by this scheduler. Check LinkedIn before retrying an unconfirmed post. **Test drafts** are separate and cannot publish.
 
 ### Maintaining Studio
+
+The visual renderer lives in `studio/visual.js`. Sync changes to `post-visual.js` in the portfolio repository for the email review page. Existing databases without image fields require the one-time `review-visual-migration.sql` from that repository. Fresh deployments use `review.sql`.
 
 The Cloudflare Worker in `studio/` shares the portfolio's D1 reviews database. Apply `schema.sql` once to that database for login storage. Configure Worker secrets `STUDIO_OWNER` with the verified email destination and `STUDIO_MEMBER` with the scheduler's `PUBLISH_AS` value. Keep the LinkedIn token in GitHub Actions. The Worker uses Workers AI and Cloudflare email for sign-in. The portfolio Pages function sends review emails via Resend.
 
@@ -29,7 +32,7 @@ From `studio/` run `npm ci`, `npm test` and `npm run deploy` with an authorized 
 
 ## Timing and duplicate protection
 
-The second runner starts at 8:40 AM IST to absorb some queue delays. It waits until 9 AM and requests a single atomic claim from Cloudflare D1. Only an approved, non-test row for the right day, topic and member is eligible. The API window ends at 9:01 AM. If the runner misses the window, the post is skipped. LinkedIn may display a successful submission later. No generation occurs during publishing.
+The workflow checks dates daily. The second runner starts at 8:40 AM IST to absorb some queue delays. It waits until 9 AM and requests a single atomic claim from Cloudflare D1. Only an approved, non-test row for the right day, topic and member is eligible. The API window ends at 9:01 AM. If the runner misses the window, the post is skipped. LinkedIn may display a successful submission later. No generation occurs during publishing.
 
 A claimed row cannot be sent twice. Check the LinkedIn profile if an API call times out or a confirmation fails. The workflow avoids automatic retries after a claim. [GitHub scheduling limitations](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 

@@ -122,3 +122,20 @@ dialog[open]{display:flex;flex-direction:column;overflow:hidden;height:min(90dvh
   .edittools .divider{margin-inline:1px}
 }
 @media(max-height:490px){.paneltitle,.panelbottom{padding-block:5px;min-height:0}.panelbottom .actions{display:flex}.panelbottom button{min-height:30px}.paneTabs button{height:32px}}
+.schedule{display:grid;grid-template-columns:1.25fr 1fr;gap:10px}
+#thumbnail{width:100%;height:auto;border-radius:12px;margin-top:16px}
+.schedule label,.artOptions label{font-size:12px;margin:0;min-width:0}
+.schedule input,.schedule select,.artOptions select{font-size:13px;font-weight:460;min-width:0;padding:7px 9px;height:37px;margin-top:5px}
+.schedule select:disabled{background:var(--canvas);color:#555}
+.artOptions{display:flex;gap:9px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.artOptions select{margin:0;flex:1;min-width:135px;font-size:12px;height:34px}
+.artOptions .compact{padding-inline:9px;font-size:12px}
+.social #visual,.social #archivedArt{display:block;width:calc(100% + 38px);height:auto;margin:16px -19px 0}
+.phonePreview .social :is(#visual,#archivedArt){width:calc(100% + 30px);margin-inline:-15px}
+.social :is(#visual,#archivedArt):not([hidden])~.socialActions{margin-top:0;border-top:0}
+@media(max-width:740px){
+  .artOptions{gap:6px}
+  .artOptions label{width:100%}
+  .social #visual,.social #archivedArt{width:calc(100% + 28px);margin-inline:-14px}
+  .schedule input,.schedule select{padding-inline:5px}
+}

@@ -1,5 +1,6 @@
 """Personal LinkedIn scheduler. The only write path requires a first scheduled run."""
 import argparse
+import base64
 import time
 from datetime import datetime, timedelta, timezone
 import html
@@ -42,7 +43,7 @@ def api(url, secret, data=None, method=None):
         raise RuntimeError(f"Missing {secret}. Configure the Actions secret.")
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json",
                "User-Agent": "linkedin-tech-scheduler"}
-    if url == LINKEDIN + "ugcPosts":
+    if url.startswith(LINKEDIN):
         headers["X-Restli-Protocol-Version"] = "2.0.0"
     body = json.dumps(data).encode() if data is not None else None
     request = Request(url, body, headers, method=method)
@@ -224,19 +225,53 @@ def profile():
     return user["sub"], user.get("name", "LinkedIn member")
 
 
-def linkedin_payload(member, post):
-    return {
+def upload_visual(member, encoded):
+    image = base64.b64decode(encoded, validate=True)
+    if not (len(image) <= 540000 and image.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x04\xb0\x00\x00\x02\xf8")
+            and image.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
+        raise RuntimeError("Invalid approved image. Skipping.")
+    result = api(LINKEDIN + "assets?action=registerUpload", "LINKEDIN_ACCESS_TOKEN", {
+        "registerUploadRequest": {
+            "owner": "urn:li:person:" + member,
+            "recipes": ["urn:li:digitalmediaRecipe:feedshare-image"],
+            "serviceRelationships": [{"relationshipType": "OWNER", "identifier": "urn:li:userGeneratedContent"}]
+        }
+    })["value"]
+    asset = result["asset"]
+    url = result["uploadMechanism"]["com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"]["uploadUrl"]
+    target = urlsplit(url)
+    if (target.scheme != "https" or target.netloc not in ("api.linkedin.com", "www.linkedin.com")
+            or not target.path.startswith(("/mediaUpload/", "/dms-uploads/"))
+            or not re.fullmatch(r"urn:li:digitalmediaAsset:[A-Za-z0-9_-]+", asset)):
+        raise RuntimeError("Unexpected LinkedIn upload destination. Skipping.")
+    request = Request(url, image, {"Authorization": "Bearer " + os.environ["LINKEDIN_ACCESS_TOKEN"].strip(),
+                                   "Content-Type": "image/png"}, method="POST")
+    try:
+        with build_opener(NoRedirect).open(request, timeout=18) as response:
+            if response.status not in (200, 201):
+                raise RuntimeError("Image upload not confirmed. Skipping.")
+    except (OSError, URLError):
+        raise RuntimeError("LinkedIn image upload failed. No post sent.") from None
+    return asset
+
+
+def linkedin_payload(member, post, asset=None):
+    payload = {
         "author": "urn:li:person:" + member,
         "lifecycleState": "PUBLISHED",
         "specificContent": {"com.linkedin.ugc.ShareContent": {
             "shareCommentary": {"text": post}, "shareMediaCategory": "NONE"}},
         "visibility": {"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"},
     }
+    if asset:
+        content = payload["specificContent"]["com.linkedin.ugc.ShareContent"]
+        content.update(shareMediaCategory="IMAGE", media=[{"status": "READY", "media": asset}])
+    return payload
 
 
 def slot(now):
     local = now.astimezone(IST)
-    topic = {0: "knowledge", 3: "news"}.get(local.weekday())
+    topic = {0: "knowledge", 3: "news"}.get(local.weekday(), "custom")
     if not topic or (local.hour, local.minute) != (9, 0):
         raise RuntimeError("Outside the 09:00 IST publication minute.")
     return local.date().isoformat(), topic
@@ -262,7 +297,7 @@ def cloud(action, **kwargs):
 
 
 def publish(now):
-    if not scheduled("10 3 * * 1,4"):
+    if not scheduled("10 3 * * *"):
         raise RuntimeError("Only the first scheduled publication run is eligible.")
     # Start the runner early to accommodate the GitHub scheduler queue.
     target = now.astimezone(IST).replace(hour=9, minute=0, second=0, microsecond=0)
@@ -280,17 +315,18 @@ def publish(now):
         raise RuntimeError("Schedule mismatch.")
     args = dict(day=day, topic=topic, member=member)
     # Atomic claim in D1. No generation, rewriting, or retries on this path.
-    record = cloud("claim", **args)
+    record = cloud("claim", withMedia=True, **args)
     if record.get("approved") is not True:
         summary("Skipped", "No approved draft for this slot. Nothing published.")
         return
     body = record["body"]
     if not isinstance(body, str) or not body.strip() or len(body) > 2900:
         raise RuntimeError("Invalid stored draft.")
+    asset = upload_visual(member, record["visual"]) if record.get("visual") is not None else None
     if slot(datetime.now(IST)) != (day, topic):
-        raise RuntimeError("Claim arrived too late.")
+        raise RuntimeError("Claim or upload arrived too late.")
     post_id = api(LINKEDIN + "ugcPosts", "LINKEDIN_ACCESS_TOKEN",
-                  linkedin_payload(member, body))
+                  linkedin_payload(member, body, asset))
     summary("LinkedIn confirmed creation", post_id)
     cloud("published", version=record["version"], **args)
 
@@ -298,7 +334,7 @@ def publish(now):
 def send_for_review(now, test_topic=None):
     test = test_topic is not None
     local = now.astimezone(IST)
-    if not test and (not scheduled("30 2 * * 1,4") or local.hour != 8):
+    if not test and (not scheduled("30 2 * * *") or local.hour != 8):
         raise RuntimeError("Live drafts require the 08:00 schedule.")
     topic = test_topic or slot(local.replace(hour=9, minute=0))[1]
     member = author()
@@ -307,6 +343,9 @@ def send_for_review(now, test_topic=None):
         if reminder["reserved"]:
             summary("Studio slot", "Review reminder sent." if reminder["sent"] else "Slot already handled.")
             return
+    if topic == "custom":
+        summary("Custom date", "No Studio draft. No automatic generation today.")
+        return
     history = cloud("history", member=member)["history"]
     source, text = reviewed_draft(topic, candidates(topic, now, history), history)
     response = cloud("submit", day=local.date().isoformat(), member=member,
