@@ -16,6 +16,7 @@ test('Workers AI is primary, including a deliberate SKIP',async t=>{
 test('Groq receives the request only when Workers AI fails',async t=>{
   t.mock.method(globalThis,'fetch',async(url,options)=>{
     assert.equal(url,'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(options.redirect,'manual');
     assert.equal(options.headers.Authorization,'Bearer test');
     const body=JSON.parse(options.body);
     assert.equal(body.model,GROQ_MODEL);

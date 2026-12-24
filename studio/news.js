@@ -7,7 +7,7 @@ const decode=s=>s.replace(/<!\[CDATA\[|\]\]>/g,'').replace(/<[^>]*>/g,' ')
 export async function fetchNews(now=Date.now()){
   const groups=await Promise.all(feeds.map(async feed=>{
     try{
-      const res=await fetch(feed,{redirect:'error',signal:AbortSignal.timeout(9000)});
+      const res=await fetch(feed,{redirect:'manual',signal:AbortSignal.timeout(9000)});
       if(!res.ok)return [];
       const xml=(await res.text()).slice(0,1500000),items=[];
       for(const [,entry] of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)){

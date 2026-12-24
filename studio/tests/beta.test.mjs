@@ -23,6 +23,7 @@ function setup(t){
   let fail=false;
   const sends=[],uploads=[];
   t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(url.startsWith('https://api.linkedin.com/'))assert.equal(options.redirect,'manual');
     if(url==='https://www.linkedin.com/oauth/v2/accessToken')
       return Response.json({access_token:'access-'+options.body.get('code'),expires_in:54000});
     if(url==='https://api.linkedin.com/v2/userinfo'){

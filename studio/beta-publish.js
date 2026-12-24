@@ -19,7 +19,7 @@ function rejection(stage,status){
 }
 function send(url,token,body){
   const binary=body instanceof Uint8Array;
-  return fetch(url,{method:binary?'PUT':'POST',redirect:'error',signal:AbortSignal.timeout(18000),
+  return fetch(url,{method:binary?'PUT':'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
     headers:{Authorization:'Bearer '+token,'X-Restli-Protocol-Version':'2.0.0','Content-Type':binary?'image/png':'application/json'},
     body:binary?body:JSON.stringify(body)});
 }

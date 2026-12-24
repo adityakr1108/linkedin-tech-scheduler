@@ -22,7 +22,7 @@ export async function complete(env,prompt,material){
   }
   try{
     const res=await fetch('https://api.groq.com/openai/v1/chat/completions',{
-      method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
+      method:'POST',redirect:'manual',signal:AbortSignal.timeout(20000),
       headers:{Authorization:'Bearer '+env.GROQ_API_KEY.trim(),'Content-Type':'application/json'},
       body:JSON.stringify({model:GROQ_MODEL,...request})
     });
