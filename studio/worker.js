@@ -1,4 +1,5 @@
 import {complete,guidance} from './writer.js';
+import {beta,cleanBeta} from './beta.js';
 import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
 import { owner, login, allow, random, json, error } from './auth.js';
@@ -105,6 +106,7 @@ export async function content(env,action,data){
 async function handle(req,env){
   const url=new URL(req.url);
   if(url.origin!==ORIGIN)return error('Unknown host',404);
+  if(url.pathname==='/beta'||url.pathname.startsWith('/beta/'))return beta(req,env,url);
   if(!url.pathname.startsWith('/api/'))return env.ASSETS.fetch(req);
   const action=url.pathname.slice(5);
   if(req.method==='GET'&&action==='list'){
@@ -121,6 +123,7 @@ async function handle(req,env){
   return content(env,action,data);
 }
 export default {
+  async scheduled(event,env){await cleanBeta(env.DB)},
   async fetch(req,env){
     let result;
     try {result=await handle(req,env)}

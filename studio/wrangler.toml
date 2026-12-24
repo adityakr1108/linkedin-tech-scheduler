@@ -5,6 +5,10 @@ workers_dev = false
 preview_urls = false
 routes = [{ pattern = "studio.adityakr1108.tech", custom_domain = true }]
 
+[triggers]
+# Delete expired login data only. This does not publish anything.
+crons = ["17 * * * *"]
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

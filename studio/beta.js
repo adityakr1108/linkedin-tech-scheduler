@@ -1,0 +1,170 @@
+import {owner,allow,random,error,json} from './auth.js';
+import {publish} from './beta-publish.js';
+import {complete,guidance} from './writer.js';
+
+const root='https://studio.adityakr1108.tech/beta', callback=root+'/callback';
+const loginCookie='__Host-beta-login', sessionCookie='__Host-beta-session';
+const utf=new TextEncoder(), hour=3600000;
+const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const hash=async value=>b64(await crypto.subtle.digest('SHA-256',utf.encode(value)));
+const cookie=(key,val,seconds)=>key+'='+val+'; Secure; HttpOnly; Path=/; SameSite='+
+  (key===loginCookie?'Lax':'Strict')+'; Max-Age='+seconds;
+function read(req,key){
+  const value=(req.headers.get('Cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(key+'='))?.slice(key.length+1);
+  return /^[a-f0-9]{64}$/.test(value)?value:null;
+}
+const ready=env=>Boolean(env.LINKEDIN_CLIENT_ID?.trim()&&env.LINKEDIN_CLIENT_SECRET?.trim()&&
+  /^[A-Za-z0-9+/]{43}=$/.test(env.BETA_SESSION_KEY?.trim()||''));
+const key=env=>crypto.subtle.importKey('raw',bytes(env.BETA_SESSION_KEY),'AES-GCM',false,['encrypt','decrypt']);
+const context=(id,member,expires,iv)=>({name:'AES-GCM',iv,additionalData:utf.encode(JSON.stringify([id,member,expires]))});
+async function seal(env,id,member,expires,data){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  return b64(iv)+'.'+b64(await crypto.subtle.encrypt(context(id,member,expires,iv),await key(env),utf.encode(JSON.stringify(data))));
+}
+async function session(req,env){
+  const raw=read(req,sessionCookie);
+  if(!raw)return null;
+  const id=await hash(raw);
+  const s=await env.DB.prepare('SELECT member,expires,sealed FROM beta_sessions WHERE id=? AND expires>?').bind(id,Date.now()).first();
+  if(!s)return null;
+  const [iv,cipher]=s.sealed.split('.');
+  const json=await crypto.subtle.decrypt(context(id,s.member,s.expires,bytes(iv)),await key(env),bytes(cipher));
+  return {...JSON.parse(new TextDecoder().decode(json)),id,member:s.member,tag:await hash('tab:'+raw)};
+}
+export async function cleanBeta(db){
+  await db.batch(['beta_invites','beta_oauth','beta_sessions'].map(table=>
+    db.prepare('DELETE FROM '+table+' WHERE expires<=?').bind(Date.now())));
+}
+function redirect(status,session='',seconds=0){
+  const headers=new Headers({Location:root+(status?'?notice='+status:''),'Cache-Control':'no-store'});
+  headers.append('Set-Cookie',cookie(loginCookie,'',0));
+  headers.append('Set-Cookie',cookie(sessionCookie,session,seconds));
+  return new Response(null,{status:303,headers});
+}
+async function start(req,env,data){
+  if(!ready(env))return error('LinkedIn sign-in is awaiting configuration.',503);
+  if(data.consent!==true)return error('Please review the terms before connecting.');
+  if(!await allow(env.DB,'beta-login:'+(req.headers.get('CF-Connecting-IP')||'local'),600000,15))
+    return error('Please try again in ten minutes.',429);
+  const state=random(), browser=random(), invite=data.invite?await hash(String(data.invite)):null;
+  await env.DB.prepare('INSERT INTO beta_oauth(id,invite,expires) VALUES(?,?,?)')
+    .bind(await hash(state+browser),invite,Date.now()+600000).run();
+  const query=new URLSearchParams({response_type:'code',client_id:env.LINKEDIN_CLIENT_ID.trim(),
+    redirect_uri:callback,state,scope:'openid profile w_member_social'});
+  return json({url:'https://www.linkedin.com/oauth/v2/authorization?'+query},200,[cookie(loginCookie,browser,600)]);
+}
+async function finish(req,env,params){
+  const browser=read(req,loginCookie), state=params.get('state'), code=params.get('code');
+  if(!browser||!/^[a-f0-9]{64}$/.test(state||'')||!ready(env))return redirect('expired');
+  const db=env.DB;
+  const flow=await db.prepare('DELETE FROM beta_oauth WHERE id=? AND expires>? RETURNING invite')
+    .bind(await hash(state+browser),Date.now()).first();
+  if(!flow||!code||params.has('error'))return redirect('expired');
+  const token=await fetch('https://www.linkedin.com/oauth/v2/accessToken',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+    body:new URLSearchParams({grant_type:'authorization_code',code,redirect_uri:callback,
+      client_id:env.LINKEDIN_CLIENT_ID.trim(),client_secret:env.LINKEDIN_CLIENT_SECRET.trim()})});
+  if(!token.ok)return redirect('failed');
+  const grant=await token.json();
+  if(!grant.access_token||!Number.isInteger(grant.expires_in)||grant.expires_in<90||
+    (grant.scope&&!grant.scope.split(/[ ,]+/).includes('w_member_social')))return redirect('failed');
+  // Use only the identity returned for this access token. Never trust a browser-supplied member ID.
+  const info=await fetch('https://api.linkedin.com/v2/userinfo',{redirect:'error',signal:AbortSignal.timeout(12000),
+    headers:{Authorization:'Bearer '+grant.access_token}});
+  if(!info.ok)return redirect('failed');
+  const {sub:member,name}=await info.json();
+  if(typeof member!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(member))return redirect('failed');
+  const now=Date.now(),seconds=Math.min(12*3600,grant.expires_in-60),expires=now+seconds*1000;
+  const raw=random(),id=await hash(raw);
+  const sealed=await seal(env,id,member,expires,{token:grant.access_token,name:String(name||'LinkedIn member').slice(0,90)});
+  // D1 batches are transactional. A new account can only be created from an unspent invitation.
+  const old=read(req,sessionCookie);
+  const [, , , ,saved]=await db.batch([
+    db.prepare('DELETE FROM beta_sessions WHERE id=?').bind(old?await hash(old):''),
+    db.prepare('INSERT OR IGNORE INTO beta_members(member,joined,consent,admission) SELECT ?,?,?,id FROM beta_invites WHERE id=? AND expires>?')
+      .bind(member,now,now,flow.invite,now),
+    db.prepare('DELETE FROM beta_invites WHERE id=? AND EXISTS(SELECT 1 FROM beta_members WHERE admission=beta_invites.id)').bind(flow.invite),
+    db.prepare('UPDATE beta_members SET consent=? WHERE member=?').bind(now,member),
+    db.prepare('INSERT INTO beta_sessions(id,member,sealed,expires) SELECT ?,member,?,? FROM beta_members WHERE member=? RETURNING id')
+      .bind(id,sealed,expires,member)
+  ]);
+  return saved.results.length?redirect('',raw,seconds):redirect('invite');
+}
+const fields='id,day,body,mode,version,status,modified';
+const changed=()=>error('This draft changed or is no longer available. Reload your calendar.',409);
+function valid(day){
+  const time=Date.parse(day+'T00:00:00Z');
+  return /^\d{4}-\d\d-\d\d$/.test(day)&&Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===day;
+}
+async function memberAction(env,s,action,data){
+  const db=env.DB;
+  if(action==='calendar'){
+    if(!/^\d{4}-\d\d$/.test(data.month)||!valid(data.month+'-01'))return error('Choose a valid month.');
+    const {results}=await db.prepare('SELECT '+fields+' FROM beta_posts WHERE member=? AND day BETWEEN ? AND ? ORDER BY day')
+      .bind(s.member,data.month+'-01',data.month+'-31').all();
+    return json({name:s.name,tag:s.tag,posts:results});
+  }
+  if(data.tag!==s.tag)return error('Your account changed. Refresh before continuing.',403);
+  if(action==='logout'||action==='disconnect'){
+    if(action==='disconnect'){
+      if(data.confirm!==true)return error('Confirm deletion.');
+      await db.prepare('DELETE FROM beta_members WHERE member=?').bind(s.member).run();
+    }else await db.prepare('DELETE FROM beta_sessions WHERE id=?').bind(s.id).run();
+    return json({ok:true},200,[cookie(sessionCookie,'',0)]);
+  }
+  if(action==='write'){
+    if(typeof data.notes!=='string'||data.notes.trim().length<20||data.notes.length>2900)
+      return error('Add 20–2900 characters of source notes.');
+    if(!await allow(db,'beta-write:'+s.member,hour,8)||!await allow(db,'beta-ai',hour,60))
+      return error('Writing limit reached. You can still write manually.',429);
+    const body=await complete(env.AI,'Draft a short plain text LinkedIn post based only on the notes. Do not invent personal experiences or links. '+guidance,{notes:data.notes});
+    if(body.length>2900)return error('Shorten the notes and try again.');
+    return json({body});
+  }
+  if(action==='save'){
+    if(typeof data.body!=='string'||!data.body.trim()||data.body.length>2900||
+       typeof data.day!=='string'||!valid(data.day)||!['auto','none','cover'].includes(data.mode))return error('Check the date, text and image choice.');
+    const args=[data.day,data.body.trim(),data.mode,Date.now()];
+    const row=data.id?
+      await db.prepare("UPDATE OR IGNORE beta_posts SET day=?,body=?,mode=?,modified=?,version=version+1 WHERE id=? AND member=? AND version=? AND status='draft' RETURNING "+fields)
+        .bind(...args,data.id,s.member,data.version).first():
+      await db.prepare('INSERT OR IGNORE INTO beta_posts(day,body,mode,modified,id,member) VALUES(?,?,?,?,?,?) RETURNING '+fields)
+        .bind(...args,crypto.randomUUID(),s.member).first();
+    return row?json({row}):error('Date already taken or draft changed. Reload your calendar.',409);
+  }
+  if(typeof data.id!=='string'||!Number.isInteger(data.version))return error('Choose a saved draft.');
+  if(action==='remove'){
+    const row=await db.prepare("DELETE FROM beta_posts WHERE id=? AND member=? AND version=? AND status='draft' RETURNING id")
+      .bind(data.id,s.member,data.version).first();
+    return row?json({ok:true}):changed();
+  }
+  if(action==='publish')return publish(env,s,data);
+  return error('Unknown action.',404);
+}
+
+export async function beta(req,env,url){
+  const path=url.pathname;
+  if(req.method==='GET'&&path==='/beta/callback'){
+    try{return await finish(req,env,url.searchParams)}catch{return redirect('failed')}
+  }
+  if(req.method==='GET'&&['/beta','/beta/','/beta/invites','/beta/privacy'].includes(path)){
+    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · Private beta</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><script type="module" src="/beta.js"></script></head><body><main id="app">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
+  }
+  if(req.method!=='POST'||req.headers.get('Origin')!==url.origin||req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
+  const action=path.slice(6),size=action==='publish'?750000:24000;
+  if(Number(req.headers.get('Content-Length'))>size)return error('Request too large.',413);
+  const data=await req.json().catch(()=>null);
+  if(!data||typeof data!=='object'||Array.isArray(data))return error('Invalid request.');
+  if(action==='invite'){
+    if(!await owner(req,env))return error('Sign in to the owner workspace first.',401);
+    if(!ready(env))return error('Set up LinkedIn credentials before inviting members.',503);
+    if(!await allow(env.DB,'beta-invite',hour,20))return error('Invitation limit reached.',429);
+    const code=random();
+    await env.DB.prepare('INSERT INTO beta_invites(id,expires) VALUES(?,?)').bind(await hash(code),Date.now()+24*hour).run();
+    return json({url:root+'#invite='+code});
+  }
+  if(action==='start')return start(req,env,data);
+  const s=await session(req,env);
+  return s?memberAction(env,s,action,data):error('Sign in to continue.',401);
+}

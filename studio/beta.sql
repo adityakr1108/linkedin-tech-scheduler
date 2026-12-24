@@ -1,0 +1,22 @@
+-- Separate tables keep member drafts out of the owner review and publishing APIs.
+CREATE TABLE IF NOT EXISTS beta_invites (
+  id TEXT PRIMARY KEY, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS beta_oauth (
+  id TEXT PRIMARY KEY, invite TEXT, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS beta_members (
+  member TEXT PRIMARY KEY, joined INTEGER NOT NULL, consent INTEGER NOT NULL, admission TEXT UNIQUE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS beta_sessions (
+  id TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES beta_members(member) ON DELETE CASCADE,
+  sealed TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS beta_sessions_member ON beta_sessions(member);
+CREATE TABLE IF NOT EXISTS beta_posts (
+  id TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES beta_members(member) ON DELETE CASCADE,
+  day TEXT NOT NULL, body TEXT NOT NULL, mode TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','sending','published','unconfirmed')),
+  modified INTEGER NOT NULL, UNIQUE(member,day)
+);

@@ -1,5 +1,15 @@
 # LinkedIn reviews for Aditya Kumar
 
+## Private member beta
+
+Sign in at [the owner workspace](https://studio.adityakr1108.tech) and open **Beta invitations**. Create one private invitation per person. A link admits the first new LinkedIn account that completes sign-in and expires after 24 hours. Anyone with the link can redeem it. Returning members can use [the member sign-in page](https://studio.adityakr1108.tech/beta).
+
+Members pick a date on their own calendar, write a draft or supply notes for AI, choose an image style and select **Save draft**. For immediate public sharing, select **Review post**, check the name, text and graphic, then select **Publish now**. The date is a planning label. There is no beta auto-publishing job. Check LinkedIn before taking any action on an unconfirmed submission. Account → Sign out deletes the current session. Account → Delete workspace removes that membership, all its sessions and its Studio posts. Returning after deletion requires a new invitation.
+
+The beta uses separate D1 tables in `studio/beta.sql`. Apply them once before deploying. Configure the LinkedIn app with Sign In with LinkedIn using OpenID Connect and Share on LinkedIn. Register exactly `https://studio.adityakr1108.tech/beta/callback`. See [privacy and terms](https://studio.adityakr1108.tech/beta/privacy). Set the Worker secrets `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` and `BETA_SESSION_KEY` (32 random bytes encoded as standard Base64). Never collect tokens from members. Encrypted tokens are session-only, with at most 12 hours of access. The hourly Worker trigger only cleans expired sessions, invitations and OAuth states. Clear beta sessions on key rotation. Keep the owner's personal workflow credentials separate.
+
+### Owner account
+
 Monday’s post teaches an engineering lesson. Thursday’s post covers a recent technology announcement. The workflow publishes the approved text and attachment for the selected date and profile.
 
 ## [Open Studio](https://studio.adityakr1108.tech)

@@ -1,0 +1,163 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker from '../worker.js';
+
+const origin='https://studio.adityakr1108.tech',month='2027-01',day=month+'-11';
+function setup(t){
+  const sql=new DatabaseSync(':memory:');
+  t.after(()=>sql.close());
+  for(const file of ['schema.sql','beta.sql'])sql.exec(readFileSync(file,'utf8'));
+  function prepare(q){
+    const stmt=sql.prepare(q);
+    function bind(...args){
+      const first=()=>stmt.get(...args),all=()=>({results:stmt.all(...args)}),run=()=>({meta:stmt.run(...args)});
+      return {first,all,run,batch:stmt.columns().length?all:run};
+    }
+    return {...bind(),bind};
+  }
+  const env={DB:{prepare,batch:items=>items.map(item=>item.batch())},LINKEDIN_CLIENT_ID:'app',
+    LINKEDIN_CLIENT_SECRET:'secret',BETA_SESSION_KEY:Buffer.alloc(32,1).toString('base64')};
+  let fail=false;
+  const sends=[],uploads=[];
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(url==='https://www.linkedin.com/oauth/v2/accessToken')
+      return Response.json({access_token:'access-'+options.body.get('code'),expires_in:54000});
+    if(url==='https://api.linkedin.com/v2/userinfo'){
+      const sub=options.headers.Authorization.split('-')[1];
+      return Response.json({sub,name:'Member '+sub});
+    }
+    if(url==='https://api.linkedin.com/v2/assets?action=registerUpload'){
+      return Response.json({value:{asset:'urn:li:digitalmediaAsset:abc',uploadMechanism:{
+        'com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest':{uploadUrl:'https://api.linkedin.com/mediaUpload/test'}}}});
+    }
+    if(url==='https://api.linkedin.com/mediaUpload/test'){
+      uploads.push({auth:options.headers.Authorization,data:Buffer.from(options.body).toString('base64')});
+      return new Response('',{status:201});
+    }
+    if(url==='https://api.linkedin.com/v2/ugcPosts'){
+      sends.push({auth:options.headers.Authorization,body:JSON.parse(options.body)});
+      if(fail)throw Error('Timed out');
+      return new Response('',{status:201});
+    }
+    throw Error('Unexpected request');
+  });
+  async function call(path,data,session='',site=origin){
+    const req=new Request(origin+'/beta/'+path,{method:data?'POST':'GET',
+      headers:{Origin:site,'Content-Type':'application/json',Cookie:session},body:JSON.stringify(data)});
+    const r=await worker.fetch(req,env);
+    return {status:r.status,location:r.headers.get('location'),cookies:r.headers.getSetCookie().map(c=>c.split(';')[0]),
+      data:data?await r.json():null};
+  }
+  const invite='a'.repeat(64);
+  async function issue(value){
+    const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))).toString('base64');
+    sql.prepare('INSERT INTO beta_invites VALUES(?,?)').run(digest,Date.now()+300000);
+  }
+  async function begin(member,invite){
+    const start=await call('start',{invite,consent:true});
+    const url=new URL(start.data.url);
+    assert.equal(url.searchParams.get('scope'),'openid profile w_member_social');
+    assert.equal(url.searchParams.get('redirect_uri'),origin+'/beta/callback');
+    const path='callback?code='+member+'&state='+url.searchParams.get('state');
+    return {cookie:start.cookies[0],finish:cookie=>call(path,undefined,cookie)};
+  }
+  async function login(member,code=invite){
+    if(code)await issue(code);
+    const flow=await begin(member,code),res=await flow.finish(flow.cookie);
+    assert.equal(res.location,origin+'/beta');
+    const cookie=res.cookies[1],session=await call('calendar',{month},cookie);
+    assert.equal(session.data.name,'Member '+member);
+    const act=(path,data={})=>call(path,{tag:session.data.tag,...data},cookie);
+    return {act,cookie,session,save:body=>act('save',{day,body,mode:'none'})};
+  }
+  return {sql,env,sends,uploads,call,login,begin,invite,issue,fail:()=>{fail=true}};
+}
+
+test('OAuth requires explicit consent, the initiating browser, a single-use state and a valid invitation',async t=>{
+  const x=setup(t);
+  assert.equal((await x.call('start',{})).status,400);
+  assert.equal((await x.call('start',{consent:true},'','https://other.test')).status,403);
+  assert.equal((await x.call('invite',{})).status,401);
+  await x.issue(x.invite);
+  const a=await x.begin('one',x.invite);
+  assert.match((await a.finish('')).location,/expired/);
+  const ok=await a.finish(a.cookie);
+  assert.equal(ok.location,origin+'/beta');
+  assert.match((await a.finish(a.cookie)).location,/expired/);
+  const b=await x.begin('two',x.invite);
+  assert.match((await b.finish(b.cookie)).location,/invite/);
+  const s=await x.login('one',null);
+  assert.doesNotMatch(JSON.stringify(s.session),/access-one/);
+  assert.doesNotMatch(x.sql.prepare('SELECT sealed FROM beta_sessions').get().sealed,/access-one/);
+});
+test('two accounts can share a date but cannot read, change, delete or publish each other’s drafts',async t=>{
+  const x=setup(t),a=await x.login('one'),b=await x.login('two','b'.repeat(64));
+  const {row}= (await a.save('Private to one')).data;
+  assert.equal((await b.save('Private to two')).status,200);
+  assert.equal((await a.save('Duplicate')).status,409);
+  const list=await b.act('calendar',{month,member:'one'});
+  assert.deepEqual(list.data.posts.map(p=>p.body),['Private to two']);
+  for(const action of ['save','remove','publish']){
+    const res=await b.act(action,{...row,member:'one',confirm:true,visual:'none'});
+    assert.equal(res.status,409);
+  }
+  assert.equal((await b.act('publish',{...row,tag:a.session.data.tag,visual:'none',confirm:true})).status,403);
+  assert.equal(x.sends.length,0);
+});
+test('only explicit Publish now can send the saved version using the logged-in member token once',async t=>{
+  const x=setup(t),a=await x.login('one'),{row}=(await a.save('Reviewed')).data;
+  const post={...row,body:'spoof',member:'other',visual:'none'};
+  await worker.scheduled({},x.env);
+  assert.equal((await a.act('publish',post)).status,400);
+  assert.equal((await a.act('publish',{...post,confirm:true,version:0})).status,409);
+  assert.equal(x.sends.length,0);
+  const results=await Promise.all([1,2].map(()=>a.act('publish',{...post,confirm:true})));
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  assert.equal(x.sends.length,1);
+  const {auth,body}=x.sends[0];
+  assert.equal(auth,'Bearer access-one');
+  assert.equal(body.author,'urn:li:person:one');
+  assert.equal(body.specificContent['com.linkedin.ugc.ShareContent'].shareCommentary.text,'Reviewed');
+});
+test('uncertain delivery is locked and cannot be resent',async t=>{
+  const x=setup(t),a=await x.login('one'),{row}=(await a.save('Once')).data;
+  x.fail();
+  const post={...row,visual:'none',confirm:true};
+  assert.equal((await a.act('publish',post)).status,502);
+  assert.equal((await a.act('publish',post)).status,409);
+  assert.equal((await a.act('calendar',{month})).data.posts[0].status,'unconfirmed');
+  assert.equal(x.sends.length,1);
+});
+test('an image draft requires the preview and uploads those exact bytes with the same member token',async t=>{
+  const x=setup(t),a=await x.login('one');
+  const {row}=(await a.act('save',{day,mode:'auto',body:'Picture'})).data;
+  const visual=Buffer.from('89504e470d0a1a0a0000000d49484452000004b0000002f8'+'00'.repeat(200)+'0000000049454e44ae426082','hex').toString('base64');
+  assert.equal((await a.act('publish',{...row,confirm:true,visual:'none'})).status,409);
+  assert.equal((await a.act('publish',{...row,confirm:true,visual})).status,200);
+  assert.deepEqual(x.uploads,[{auth:'Bearer access-one',data:visual}]);
+  assert.equal(x.sends[0].body.specificContent['com.linkedin.ugc.ShareContent'].shareMediaCategory,'IMAGE');
+});
+test('expired session cleanup never publishes',async t=>{
+  const x=setup(t),a=await x.login('one');
+  await a.save('Keep this');
+  x.sql.exec('UPDATE beta_sessions SET expires=1');
+  assert.equal((await a.act('calendar',{month})).status,401);
+  await worker.scheduled({},x.env);
+  assert.equal(x.sql.prepare('SELECT count(*) AS n FROM beta_sessions').get().n,0);
+  assert.equal(x.sql.prepare('SELECT count(*) AS n FROM beta_posts').get().n,1);
+  assert.equal(x.sends.length,0);
+});
+test('sign-out deletes a token, deletion removes drafts and all sessions of that user only',async t=>{
+  const x=setup(t),a=await x.login('one'),b=await x.login('two','b'.repeat(64));
+  await a.save('Remove');
+  await b.save('Preserve');
+  await a.act('logout');
+  assert.equal((await a.act('calendar',{month})).status,401);
+  const again=await x.login('one',null);
+  await again.act('disconnect',{confirm:true});
+  assert.equal((await again.act('calendar',{month})).status,401);
+  assert.equal(x.sql.prepare('SELECT count(*) AS n FROM beta_posts').get().n,1);
+  assert.equal((await b.act('calendar',{month})).data.posts[0].body,'Preserve');
+});

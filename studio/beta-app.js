@@ -1,0 +1,161 @@
+import {drawVisual,snapshot} from './visual.js';
+import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send} from 'lucide';
+
+const $=id=>document.getElementById(id);
+const app=$('app'), panel=$('panel'), notice=$('notice');
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const icon=parts=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+parts.map(([name,a])=>'<'+name+' '+Object.entries(a).map(([k,v])=>k+'="'+v+'"').join(' ')+'/>').join('')+'</svg>';
+const logo='<a class="brand" href="/beta"><img src="/mark.svg" width="30" alt="">Studio <small>Private beta</small></a>';
+const btn=(id,label,glyph,cls='')=>'<button id="'+id+'" class="'+cls+'">'+(glyph?icon(glyph):'')+label+'</button>';
+const pretty=(day,format={weekday:'short',day:'numeric',month:'short'})=>new Date(day+'T12:00:00').toLocaleDateString('en-GB',format);
+const dateKey=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+const today=dateKey(new Date()),initials=()=>esc(user.split(/\s+/).slice(0,2).map(v=>v.charAt(0)).join('').toUpperCase());
+let month=today.slice(0,7),user='',tag='',posts=[],busy=false,timer;
+const route=location.pathname, invite=new URLSearchParams(location.hash.slice(1)).get('invite')||'';
+const message=new URLSearchParams(location.search).get('notice');
+history.replaceState(null,'',route);
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+function note(text){
+  clearTimeout(timer);
+  if(panel.open&&$('feedback')){$('feedback').textContent=text;return}
+  notice.hidden=false;notice.textContent=text;timer=setTimeout(()=>notice.hidden=true,5500);
+}
+async function call(action,data={}){
+  const r=await fetch('/beta/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,tag})});
+  const result=await r.json();
+  if(!r.ok)throw Object.assign(Error(result.error||'Please try again.'),{status:r.status});
+  return result;
+}
+function listen(id,fn){
+  $(id).onclick=async e=>{
+    if(busy)return;
+    const button=e.currentTarget;
+    busy=true;button.disabled=true;
+    try{await fn()}catch(err){note(err.message)}finally{busy=false;button.disabled=false}
+  };
+}
+function shell(content,tools=''){
+  app.innerHTML='<header><div>'+logo+'<nav>'+tools+'</nav></div></header>'+content;
+}
+const privacyLink='<a href="/beta/privacy" target="_blank" rel="noopener">Privacy and terms</a>';
+function privacy(){
+  shell('<article class="paper narrow"><span class="eyebrow">MEMBER STUDIO</span><h1>Privacy and terms</h1>'+
+    '<p>Aditya Kumar operates this private beta. By connecting, you agree to use it only for your own LinkedIn profile and content you have the right to share.</p>'+
+    '<h2>When you sign in</h2><p>LinkedIn provides your member ID, display name and posting authorization on each sign-in. Studio uses your ID to keep your workspace separate. Your name and access token are encrypted in your session for up to 12 hours. Signing out deletes that session. Expired rows are cleared hourly.</p>'+
+    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, consent date, calendar text, image choices and publishing status until you delete your account. If you use AI, only the source notes you submit are sent to Cloudflare Workers AI to write a draft. Keep confidential information out of your notes. Review generated content for errors.</p>'+
+    '<h2>When you publish</h2><p>Only your final Publish now action sends the selected text and optional graphic to LinkedIn for public sharing. Planning a date never publishes a post.</p>'+
+    '<h2>Leave the beta</h2><p>Choose Account → Delete workspace to remove your Studio data and sessions. You can also revoke access in LinkedIn settings. Deleting Studio data leaves posts already on LinkedIn in place. For access or deletion requests, contact <a href="mailto:contact@adityakr1108.tech">contact@adityakr1108.tech</a>.</p></article>');
+}
+function login(){
+  const hint={invite:'You need a new invitation to join. Ask the owner for a private link.',failed:'LinkedIn sign-in failed. Check your permissions and retry.',expired:'Sign-in expired or was cancelled. Open your invitation again if this is your first visit.'}[message];
+  shell('<article class="paper narrow"><span class="eyebrow">'+icon(LockKeyhole)+(invite?'INVITATION RECEIVED':'MEMBERS ONLY')+'</span>'+
+    '<h1>Plan your next post<span>.</span></h1><p>Write a draft, preview it and share it when you’re ready. Only you can publish from your calendar.</p>'+
+    '<aside>At sign-in, Studio uses your LinkedIn ID, display name and posting permission. It stores your calendar on Cloudflare and encrypts your token for this session. Sign out to end access, or delete your workspace in Account.</aside>'+
+    '<label class="agree"><input id="consent" type="checkbox"><span>I agree to the '+privacyLink+' and authorize Studio to use my LinkedIn account as described.</span></label>'+
+    btn('connect','Continue with LinkedIn',ArrowRight,'blue wide')+'<p id="hint">'+esc(hint||(invite?'This invitation can be used once.':'New here? Open the private link sent by the owner.'))+'</p></article>');
+  listen('connect',async()=>{
+    if(!$('consent').checked){$('hint').textContent='Please review the terms and tick the box to continue.';return}
+    const result=await call('start',{invite,consent:true});location.assign(result.url);
+  });
+}
+function invitations(){
+  shell('<article class="paper narrow"><span class="eyebrow">OWNER TOOLS</span><h1>Invite a member<span>.</span></h1>'+
+    '<p>Each link admits one LinkedIn account and expires in 24 hours. Share it privately with its intended recipient.</p>'+
+    btn('issue','Create invitation',Plus,'primary')+'<div id="link" hidden><label>Private invitation<input id="url" readonly></label>'+btn('copy','Copy link',Copy)+'</div></article>','<a href="/">Owner workspace</a>');
+  listen('issue',async()=>{const result=await call('invite');$('link').hidden=false;$('url').value=result.url});
+  listen('copy',async()=>{await navigator.clipboard.writeText($('url').value);note('Invitation copied')});
+}
+const status={draft:'Draft',published:'Published',unconfirmed:'Check LinkedIn',sending:'Sending'};
+async function calendar(target=month){
+  const result=await call('calendar',{month:target});
+  if(tag&&tag!==result.tag){location.reload();return}
+  ({tag,posts,name:user}=result);month=target;
+  const start=new Date(month+'-01T12:00:00');
+  start.setDate(1-(start.getDay()+6)%7);
+  let cells=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(s=>'<strong>'+s+'</strong>').join('');
+  for(let i=0;i<35||i%7!==0||start.getMonth()+1===Number(month.slice(-2));i++){
+    const day=dateKey(start),post=posts.find(p=>p.day===day);
+    cells+=day.startsWith(month)?'<button data-day="'+day+'" aria-label="'+esc(pretty(day)+' '+(post?.body||'New draft'))+'" class="'+(day===today?'today':'')+'"><b>'+start.getDate()+'</b>'+
+      (post?'<span class="'+post.status+'">'+esc(post.body)+'</span>':'')+'</button>':'<i></i>';
+    start.setDate(start.getDate()+1);
+  }
+  const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+status[p.status]+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
+  shell('<section class="wrap"><div class="bar"><div><h1>My calendar<span>.</span></h1><p>Dates are for planning. You choose when to publish.</p></div>'+
+    btn('create','New post',Plus,'primary')+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
+    btn('today','Today')+'<button id="prev" aria-label="Previous month">'+icon(ChevronLeft)+'</button><button id="next" aria-label="Next month">'+icon(ChevronRight)+'</button></nav></div>'+
+    '<div class="grid">'+cells+'</div></section><section class="paper agenda"><h2>This month <small>'+posts.length+'</small></h2>'+
+    (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Pick a day to start a draft.</p></div>')+'</section></div></section>',
+    '<button id="account" aria-label="Account"><b class="avatar">'+initials()+'</b>'+esc(user)+'</button>');
+  const move=delta=>{const d=new Date(month+'-01T12:00:00');d.setMonth(d.getMonth()+delta);return calendar(dateKey(d).slice(0,7))};
+  listen('prev',()=>move(-1));listen('next',()=>move(1));listen('today',()=>calendar(today.slice(0,7)));
+  listen('create',()=>edit(month===today.slice(0,7)?today:month+'-01'));
+  listen('account',account);
+  for(const b of document.querySelectorAll('[data-day]'))b.onclick=()=>{if(!busy)edit(b.dataset.day)};
+}
+function modal(title,body){
+  panel.innerHTML='<div class="toolbar"><h2>'+title+'</h2><button aria-label="Close" id="close">'+icon(X)+'</button></div>'+body+'<div id="feedback" role="alert"></div>';
+  if(!panel.open)panel.showModal();
+  $('close').onclick=()=>{if(!busy)panel.close()};
+  panel.oncancel=e=>{if(busy)e.preventDefault()};
+}
+function account(){
+  modal('Account','<h2>'+esc(user)+'</h2><p>LinkedIn personal profile · '+privacyLink+'</p>'+
+    btn('out','Sign out',LogOut)+'<hr><p>Deleting this workspace removes all drafts, calendar entries and sign-ins. Posts on LinkedIn stay public. You will need another invitation to rejoin.</p>'+btn('delete','Delete workspace',Trash2,'danger'));
+  listen('out',async()=>{await call('logout');location.replace('/beta')});
+  listen('delete',async()=>{if(confirm('Permanently delete your Studio workspace and all saved posts?')){await call('disconnect',{confirm:true});location.replace('/beta')}});
+}
+function edit(day){
+  const row=posts.find(p=>p.day===day);
+  if(row&&row.status!=='draft'){
+    modal(status[row.status],'<p>'+pretty(day)+'</p><div class="copy">'+esc(row.body)+'</div>'+
+      (row.status!=='published'?'<p>Check your LinkedIn profile before making another post.</p>':''));
+    return;
+  }
+  modal(row?'Edit draft':'New post','<div class="compose"><div><label>Plan for<input id="date" type="date" value="'+day+'"></label>'+
+    '<details><summary>'+icon(Sparkles)+' AI writer</summary><p>Paste facts here. Only these notes go to Cloudflare AI. Check the draft before sharing.</p><textarea id="notes" rows="3" maxlength="2900" placeholder="Add your topic and source notes"></textarea>'+btn('write','Generate draft',Sparkles)+'</details>'+
+    '<label>Post text<textarea id="body" rows="9" maxlength="2900" placeholder="Share a lesson or an update…">'+esc(row?.body)+'</textarea></label>'+
+    '<label>Image<select id="mode"><option value="auto">Auto graphic</option><option value="cover">Headline cover</option><option value="none">Text only</option></select></label></div>'+
+    '<section class="preview"><div class="by"><b class="avatar">'+initials()+'</b><div><strong>'+esc(user)+'</strong><small>'+icon(Globe)+' Public · LinkedIn</small></div></div><div id="copy" class="copy"></div><canvas id="image" aria-label="Post graphic"></canvas></section></div>'+
+    '<footer>'+(row?btn('remove','Delete',Trash2,'danger'):'')+btn('save','Save draft',Check)+btn('review','Review post',ArrowRight,'primary')+'</footer>');
+  $('mode').value=row?.mode||'auto';
+  function draw(){
+    const value=$('body').value.trim(),mode=$('mode').value;
+    $('copy').textContent=value||'Your preview will appear here.';
+    const image=$('image');image.hidden=!value||mode==='none';
+    if(!image.hidden)drawVisual(image,value,'knowledge',mode,user);
+  }
+  $('body').oninput=draw;$('mode').onchange=draw;draw();
+  listen('write',async()=>{
+    if($('body').value&&!confirm('Replace the editor text with a new draft?'))return;
+    $('feedback').textContent='Writing…';
+    const result=await call('write',{notes:$('notes').value});
+    $('body').value=result.body;draw();$('feedback').textContent='Check the facts and add your source link.';
+  });
+  if(row)listen('remove',async()=>{
+    if(!confirm('Delete this draft?'))return;
+    await call('remove',{id:row.id,version:row.version});panel.close();await calendar();
+  });
+  async function save(review){
+    const {row:saved}=await call('save',{id:row?.id,version:row?.version,day:$('date').value,body:$('body').value,mode:$('mode').value});
+    await calendar(saved.day.slice(0,7));
+    if(review)reviewPost(saved);else{panel.close();note('Draft saved')}
+  }
+  listen('save',()=>save(false));listen('review',()=>save(true));
+}
+function reviewPost(row){
+  modal('Review post','<p>You’re about to share publicly as <strong>'+esc(user)+'</strong>. Publishing sends it immediately, even if the planned date is later.</p>'+
+    '<section class="preview"><div class="copy">'+esc(row.body)+'</div><canvas id="final"></canvas></section><footer>'+btn('back','Edit draft')+btn('publish','Publish now',Send,'primary')+'</footer>');
+  const image=$('final');
+  if(row.mode==='none')image.hidden=true;else drawVisual(image,row.body,'knowledge',row.mode,user);
+  listen('back',()=>edit(row.day));
+  listen('publish',async()=>{
+    const visual=snapshot(image,row.mode);
+    let message='Published on LinkedIn';
+    try{await call('publish',{id:row.id,version:row.version,visual,confirm:true})}
+    catch(err){message=err.status?err.message:'Delivery unconfirmed. Check LinkedIn before trying again.'}
+    panel.close();note(message);await calendar();
+  });
+}
+if(route==='/beta/invites')invitations();
+else if(route==='/beta/privacy')privacy();
+else calendar().catch(err=>err.status===401?login():note(err.message));
