@@ -19,3 +19,10 @@ test('uses the selected style with a topic-specific lead',()=>{
   assert.match(instructions('unknown','knowledge'),/practical checks/);
   assert.match(instructions('guide','news'),/specific change/);
 });
+test('infers audience and intent without imposing an engineering voice on every post',()=>{
+  const prompt=instructions('auto','career');
+  assert.match(prompt,/selected post type together with their topic/);
+  assert.match(prompt,/audience, goal, key takeaway, angle and desired depth/);
+  assert.match(prompt,/Career advice/);
+  assert.doesNotMatch(instructions('auto','story'),/Teach one concept|thoughtful engineer/);
+});
