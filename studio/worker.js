@@ -32,7 +32,7 @@ export function slot(day,now,kind,plan=defaults(true)){
 
 async function generate(env,data){
   const notes=typeof data.notes==='string'?data.notes.trim():'';
-  if(notes.length<15||notes.length>2900)return error('Provide 15–2900 characters of notes or source material.');
+  if(notes.length>2900)return error('Keep your topic under 2900 characters.');
   if(!await allow(env.DB,'generate',3600000,20))return error('AI limit reached for this hour. You can keep writing manually.',429);
   const member=env.STUDIO_MEMBER.trim();
   const previous=data.id?await env.DB.prepare('SELECT source FROM reviews WHERE id=? AND member=?').bind(data.id,member).first():null;
@@ -42,7 +42,7 @@ async function generate(env,data){
   const reference=original?.url?original:{evidence:notes};
   const url=original?.url||notes.match(/https:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,;]+$/,'')||'';
   const prompt=instructions(data.style||'auto',data.topic)+
-    ' Preserve any conditions and uncertainty. Never turn a possibility into a guarantee. Explain each term as you introduce it. Do not add a trade-off unless the notes support it. Do not output links. The source will be attached separately. Avoid previous topics, including reworded examples. If needed pick another supported angle or return SKIP.';
+    ' Preserve conditions and uncertainty. Explain each term as you introduce it. Do not output links. The source will be attached separately. Avoid previous topics, including reworded examples. For general topics, use your knowledge to develop a useful angle.';
   const withoutLinks=s=>s.replace(/https?:\/\/\S+/gi,'').trim();
   const story=await writeStory(complete,env,prompt,{notes:withoutLinks(notes),evidence:withoutLinks(reference.evidence),perspective:data.perspective,prior});
   const result=story.body;
@@ -50,7 +50,7 @@ async function generate(env,data){
   const body=formatPost(clean);
   if(!valid(body)||body==='SKIP'||/https?:\/\/|www\./i.test(body))
     return error('Add more evidence or a different topic and try again.',422);
-  const verdict=await complete(env,'Reply with PASS only if the draft matches the evidence, explains its technical terms simply and covers a different concept from the supplied previous topics. Reject any invented claims or guarantees, including claims that a signal always stops downstream work. Allow clear hypothetical examples and suggestions. Otherwise reply FAIL.',{reference,body,prior});
+  const verdict=await complete(env,'Reply with PASS if the draft addresses the requested post type and topic, explains terms simply, and covers a different concept from previous topics. General knowledge and clearly hypothetical examples are allowed. Reject invented specific events, personal experiences, metrics and guarantees. For news, milestones, announcements and personal stories, require evidence for specific events. Otherwise reply FAIL.',{topic:data.topic||'knowledge',reference,body,prior});
   if(verdict!=='PASS')return error('The topic repeats earlier material or needs stronger evidence. Add a fresh example and source notes.',422);
   const text=body+(url?'\n\nSource: '+url:'');
   if(!valid(text))return error('The draft is too long. Try shorter notes.',422);

@@ -170,7 +170,7 @@ function composer(writer){
     '<section id="ai" '+(writer?'':'hidden')+'><div class="line"><label for="notes">Topic &amp; source notes</label>'+
     square('ai','Collapse AI writer',ChevronUp)+'</div>'+
     '<textarea id="notes" rows="3" maxlength="2900"></textarea>'+
-    '<div class="notesHelp"><small>AI cannot open links.</small>'+button('useText','Use post text',FileText,'quiet compact')+'</div>'+
+    '<div class="notesHelp">'+button('useText','Use post text',FileText,'quiet compact')+'</div>'+
     '<label>Your perspective (optional)<input id="perspective" maxlength="240" placeholder="A team lead writing to new managers"></label>'+
     '<div class="aiActions"><select id="writingStyle" aria-label="Writing style">'+
     styles.map(([key,title])=>'<option value="'+key+'">'+title+'</option>').join('')+'</select>'+
@@ -359,7 +359,6 @@ async function modify(key){
   const p=editingPost;
   if(key==='save'&&$('day')){syncDate();if(!$('day').reportValidity()){displayPane(false,false);return}}
   if(key==='reject'&&!confirm('Reject this post? This decision is final for this slot.'))return;
-  if(key==='write'&&$('notes').value.trim().length<15){$('feedback').textContent='Add at least 15 characters of source notes.';return}
   if(key==='write'&&$('body').value.trim()&&!confirm(p?.state==='approved'?'Withdraw approval now and generate a new draft? You will need to approve again even if generation fails.':'Replace the editor text with a new draft? The saved version will stay unchanged until you save.'))return;
   if(key==='approve'&&!p.test&&!confirm('Approve this post '+($('artMode').value==='none'?'without an image':'with the previewed image')+' for '+dateString(p.day)+' at '+timed(p)+' IST?'))return;
   waiting=true;

@@ -315,7 +315,6 @@ function edit(day,writer=false){
     $('researchOption').hidden=!news;
     $('notes').placeholder=news&&$('research').checked?'Optional topic, e.g. Kubernetes or databases':'';
     if(!news||!$('research').checked)$('notes').placeholder=typeHint($('kind').value);
-    $('notesHelp').textContent=news&&$('research').checked?'Leave blank for a recent announcement, or enter a topic.':'Include the facts in your notes. Links alone are not opened.';
     const value=$('body').value.trim(),mode=$('mode').value;
     $('copy').textContent=value||'Your preview will appear here.';
     const image=$('image');image.hidden=!value||mode==='none';

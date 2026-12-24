@@ -21,7 +21,7 @@ export async function writeStory(complete,env,prompt,material){
     '"title" under 55 characters, and "steps" containing 2 or 3 objects with "label" under 24 characters and '+
     '"detail" under 72 characters. Show the mechanism, contrast or cause and effect. '+
     'Use only supported facts. Summarize concepts in fresh short phrases instead of copying sentences from the body. '+
-    'Return SKIP if the source cannot support a useful post.',
+    'For general topics, develop a helpful explanation from general knowledge. Return SKIP only when the requested type requires specific event evidence that is missing.',
     material);
   if(result==='SKIP')return {body:'SKIP',visual:null};
   try{

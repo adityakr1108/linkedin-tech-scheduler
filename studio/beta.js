@@ -201,8 +201,8 @@ async function memberAction(env,s,action,data){
     if(data.style!==undefined&&!styles.some(([key])=>key===data.style))return error('Choose a valid writing style.');
     if(data.perspective!==undefined&&(typeof data.perspective!=='string'||data.perspective.length>240))return error('Use up to 240 characters for your perspective.');
     const research=data.topic==='news'&&data.research===true;
-    if(typeof data.notes!=='string'||(!research&&data.notes.trim().length<20)||data.notes.length>2900)
-      return error('Add 20–2900 characters of source notes.');
+    if(typeof data.notes!=='string'||data.notes.length>2900)
+      return error('Keep your topic under 2900 characters.');
     if(!await allow(db,'beta-write:'+s.member,hour,8)||!await allow(db,'beta-ai',hour,60))
       return error('Writing limit reached. You can still write manually.',429);
     let notes=data.notes, url=notes.match(/https:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,;]+$/,'');
@@ -214,7 +214,7 @@ async function memberAction(env,s,action,data){
       notes=source.notes;url=source.url;
     }
     const {body:text,visual}=await writeStory(complete,env,instructions(data.style||'auto',data.topic),{notes,perspective:data.perspective});
-    if(text==='SKIP'||/https?:\/\/|www\./i.test(text))return error('Add more facts or an example and try again.',422);
+    if(text==='SKIP'||/https?:\/\/|www\./i.test(text))return error('Could not draft this post. Try a specific topic or choose another post type.',422);
     const body=formatPost(text)+(url?'\n\nSource: '+url:'');
     if(body.length>2900)return error('Shorten the notes and try again.');
     return json({body,visual});

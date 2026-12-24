@@ -433,6 +433,21 @@ test('only the owner can list members, with minimal fields and no content or sec
   assert.equal((await x.call('members',{},cookie)).status,401);
 });
 
+test('general writing accepts a short topic and uses the selected post type',async t=>{
+  const x=setup(t),a=await x.login('one');
+  let prompt,material;
+  x.env.AI={run:async(_model,request)=>{
+    prompt=request.messages[0].content;
+    material=JSON.parse(request.messages[1].content);
+    return {response:JSON.stringify({body:'Practice explaining design trade-offs aloud.',visual:null})};
+  }};
+  const result=await a.act('write',{topic:'career',notes:'Big tech interviews'});
+  assert.equal(result.status,200);
+  assert.match(prompt,/Career advice/);
+  assert.match(prompt,/general knowledge/);
+  assert.equal(material.notes,'Big tech interviews');
+});
+
 async function admin(x){
   const raw='f'.repeat(64),cookie='__Host-studio='+raw;
   const id=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))).toString('hex');
