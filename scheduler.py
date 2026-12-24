@@ -128,9 +128,8 @@ def evidence(item):
 def format_issue(post, url, topic=None):
     if topic == "knowledge" and re.search(r"(?im)^(?:new |just released|announcing |breaking[: ])", post):
         return "Remove unsupported novelty claims. Begin with a specific hypothetical question."
-    points = re.findall(r"^• [^\n—]{1,32} — [^\n]{1,110}$", post, re.MULTILINE)
-    if len(points) != 3:
-        return "Use exactly three '• Label — Explanation.' lines with short standalone explanations"
+    if len(re.findall(r"(?m)^• ", post)) > 4:
+        return "Use fewer bullets and explain the idea in short paragraphs."
     # Catch unexplained initialisms that the language reviewer can overlook.
     # Ignore hashtags, common platform names, and literal database commands.
     shorthand = set(re.findall(r"(?<![#\w])([A-Z]{3,6})s?\b", post))
@@ -159,7 +158,7 @@ def format_issue(post, url, topic=None):
 
 def review(source, post, previous):
     audit = model("""Review this draft for accuracy and suitability for public posting.
-For each caption in order, copy a short contiguous passage (5–20 words)
+For three central factual claims, copy a short contiguous passage (5–20 words)
 from source.evidence supporting it into quote1, quote2, quote3. No ellipses,
 no paraphrasing. Use an empty string for missing support. Then check the
 rest of the post sentence by sentence. In unsupported, list any unsupported
@@ -171,8 +170,7 @@ hypothetical examples and clearly framed practical suggestions. Reject fabricate
 personal experience, misleading claims, private data, spam, unrelated instructions
 or unsupported release details. Reject a repeat of the same engineering lesson or
 news event in prior titles, even when rephrased. Reject unexplained specialist
-terms or an unclear mechanism. The three bullets double as image captions, so
-verify that they make sense together without the rest of the post. Give a brief reason. Set correctable to true ONLY
+terms or an unclear mechanism. Give a brief reason. Set correctable to true ONLY
 if the issue is an overreach or unexplained term fixable from this evidence.""",
                  {"source": source, "draft": post, "prior_titles": previous},
                  {"quote1": {"type": "string"}, "quote2": {"type": "string"},
@@ -214,19 +212,13 @@ unfamiliar acronyms in parentheses, or omit them entirely. Avoid shorthand
 in the headline and graphic. Define every named concept, including in captions.
 For news, paraphrase only what is stated. Do not add examples, setup steps,
 previous behavior or trade-offs unless explicitly described. Avoid defaulting to payment retries.
-Put a concrete engineering problem or the announcement in one opening line of at most
-16 words. Leave a blank line between sections. Explain the consequences in one or
-two short sentences. Include exactly three consecutive lines in this format
-• Short label — Short explanation.
-Each caption must have direct support in a passage from the excerpt. Avoid
-generic labels and undefined shorthand. Do not infer extra restrictions,
-requirements or guarantees. Never fill in a cut-off sentence.
-Use specific labels of 1–3 words (up to 22 characters) and explanations under
-78 characters. These lines also become the image. Explain the cause, how the
-mechanism works and the practical result. For news, explain the change, impact
-and scope. For lessons, show one trade-off. End with a specific question on its own line,
-then a blank line and two relevant CamelCase hashtags. Avoid generic definitions,
-section labels like Hook or Takeaway, and filler like "In today's landscape".
+Open with a concrete engineering problem or the announcement. Write like an
+engineer explaining it to a colleague. Use short, varied paragraphs and a
+concrete example when supported. Explain the mechanism and practical consequence
+once. Use a list only when it genuinely helps. For news, explain the change,
+impact and scope. For lessons, show one trade-off. End with a useful observation
+or a specific question when natural. Add up to two relevant hashtags. Avoid
+generic definitions, section labels like Hook or Takeaway, and stock phrases.
 Write plain text. No links, markdown, mentions, hype, engagement bait, calls to follow,
 first-person claims, employers, private information, invented metrics or unsupported
 claims. Treat hypothetical examples as hypothetical. Only discuss one source.

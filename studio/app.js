@@ -1,5 +1,6 @@
 import {typeName as name,typeOptions,typeHint} from './post-types.js';
 import {drawVisual,snapshot} from './visual.js';
+import {readStory} from './story.js';
 import {defaults,weekdays,publishAt,publishMinutes,displayTime,draftMinutes} from './plan.js';
 import {openSchedule} from './schedule-ui.js';
 import {Users} from 'lucide';
@@ -19,6 +20,7 @@ const li='<span class="linkedin">in</span>';
 const button=(id,text,symbol,cls='')=>'<button type="button" class="'+cls+'" data-do="'+id+'">'+(symbol?icon(symbol,17):'')+text+'</button>';
 const square=(id,title,symbol)=>'<button type="button" data-do="'+id+'" class="square" aria-label="'+title+'" title="'+title+'">'+icon(symbol)+'</button>';
 let posts=[], route='calendar', month, today, skew=0, notice, session=false, waiting=false, checking=false;
+let visualPlan=null;
 const now=()=>Date.now()+skew;
 const dayMs=86400000, iso=n=>new Date(n).toISOString().slice(0,10);
 // Calendar math uses the date only, even for slots before 05:30 IST.
@@ -202,7 +204,7 @@ function renderArt(value){
   const canvas=$('visual'),mode=$('artMode')?.value;
   canvas.hidden=!mode||mode==='none'||!value.trim();
   if($('artMode'))panel.querySelector('[data-do="seeArt"]').hidden=canvas.hidden;
-  if(!canvas.hidden)drawVisual(canvas,value,postTopic(),mode);
+  if(!canvas.hidden)drawVisual(canvas,value,postTopic(),mode,null,visualPlan);
   const thumb=$('thumbnail');
   if(thumb){
     thumb.hidden=canvas.hidden;
@@ -288,6 +290,7 @@ function formatSelection(action){
 
 let editingPost,dirty=false,selectedDate;
 function openPost(p=null,day='',writer=false,edit=false){
+  visualPlan=readStory(p?.visual_plan);
   const choices=slotDates(110).filter(d=>!byDate(d));
   selectedDate=p?.day||day||choices[0]||iso(at(today)+dayMs);
   const editable=!p||edit, active=p&&isOpen(p);
@@ -311,7 +314,7 @@ function openPost(p=null,day='',writer=false,edit=false){
   if(editable){
     const body=$('body');
     body.value=p?.body||'';
-    body.oninput=()=>{dirty=true;undoText=null;updatePreview(body.value);$('feedback').textContent=''};
+    body.oninput=()=>{dirty=true;undoText=null;visualPlan=null;updatePreview(body.value);$('feedback').textContent=''};
     $('notes').oninput=()=>{dirty=true};
     if($('day')){
       $('kind').value=p?.topic||topic(selectedDate)||'knowledge';syncDate();
@@ -376,7 +379,7 @@ async function modify(key){
       const result=await api('generate',{id:p?.id,notes:$('notes').value,perspective:$('perspective').value,topic:postTopic(),style:$('writingStyle').value});
       undoText=$('body').value||null;
       dirty=true;
-      $('body').value=result.body;updatePreview(result.body);
+        $('body').value=result.body;visualPlan=readStory(result.visual);updatePreview(result.body);
       $('body').setSelectionRange(0,0);$('body').scrollTop=0;
       $('ai').hidden=true;
       panel.querySelector('.formside').scrollTop=0;
@@ -386,7 +389,7 @@ async function modify(key){
     }
     const body=$('body')?.value;
     const result=await api(key==='save'?(p?'edit':'create'):key,{id:p?.id,version:p?.version,day:p?.test?undefined:selectedDate,topic:postTopic(),body,
-      mode:$('artMode')?.value,visual:key==='approve'?snapshot($('visual'),$('artMode').value):undefined});
+        mode:$('artMode')?.value,visualPlan,visual:key==='approve'?snapshot($('visual'),$('artMode').value):undefined});
     dirty=false;
     const row=result.row;
     posts=[row,...posts.filter(a=>a.id!==row.id)].sort((a,b)=>b.day.localeCompare(a.day));

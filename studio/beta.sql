@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS beta_directory (
 CREATE TABLE IF NOT EXISTS beta_posts (
   id TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES beta_members(member) ON DELETE CASCADE,
   day TEXT NOT NULL, body TEXT NOT NULL, mode TEXT NOT NULL,
-  topic TEXT NOT NULL DEFAULT 'knowledge',
+  topic TEXT NOT NULL DEFAULT 'knowledge', visual_plan TEXT,
   version INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','sending','published','unconfirmed')),
   modified INTEGER NOT NULL, UNIQUE(member,day)

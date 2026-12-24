@@ -342,6 +342,20 @@ test('member news research supplies first-party facts to AI and attaches the sou
   assert.match(result.data.body,/Source: https:\/\/github.blog\/changelog\/example\//);
   assert.equal(x.sends.length,0);
 });
+test('generated visual plans survive saving and calendar review',async t=>{
+  const x=setup(t),a=await x.login('one');
+  const visual={kind:'comparison',title:'Cache freshness and load',steps:[
+    {label:'Long expiry',detail:'Fewer refreshes, more stale values.'},
+    {label:'Short expiry',detail:'Fresher values, more reads.'}
+  ]};
+  x.env.AI={run:async()=>({response:JSON.stringify({body:'Cache expiry changes read traffic.',visual})})};
+  const generated=await a.act('write',{topic:'knowledge',notes:'Redis cache expiry trades freshness for database reads.'});
+  assert.deepEqual(generated.data.visual,visual);
+  const saved=await a.act('save',{day,topic:'knowledge',mode:'auto',body:generated.data.body,visualPlan:generated.data.visual});
+  assert.deepEqual(JSON.parse(saved.data.row.visual_plan),visual);
+  const calendar=await a.act('calendar',{month});
+  assert.deepEqual(JSON.parse(calendar.data.posts[0].visual_plan),visual);
+});
 test('expired session cleanup never publishes',async t=>{
   const x=setup(t),a=await x.login('one');
   await a.save('Keep this');

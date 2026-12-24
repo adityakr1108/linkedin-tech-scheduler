@@ -5,6 +5,7 @@ import {instructions,formatPost,styles} from './post.js';
 import {validType} from './post-types.js';
 import {memberEmail} from './member-email.js';
 import {fetchNews,chooseNews} from './news.js';
+import {writeStory,readStory} from './story.js';
 
 const root='https://studio.adityakr1108.tech/beta', callback=root+'/callback';
 const loginCookie='__Host-beta-login', sessionCookie='__Host-beta-session';
@@ -153,7 +154,7 @@ async function finish(req,env,params,trace){
   console.warn(blocked?'beta_oauth_revoked':'beta_oauth_invitation_missing_or_expired');
   return redirect(blocked?'revoked':'invite');
 }
-const fields='id,day,body,mode,topic,version,status,modified';
+const fields='id,day,body,mode,topic,visual_plan,version,status,modified';
 const changed=()=>error('This draft changed or is no longer available. Reload your calendar.',409);
 function valid(day){
   const time=Date.parse(day+'T00:00:00Z');
@@ -212,20 +213,21 @@ async function memberAction(env,s,action,data){
       if(!source)return error('No fresh matching announcement was found in the GitHub or Cloudflare feeds. Try a broader topic or provide source notes.',422);
       notes=source.notes;url=source.url;
     }
-    const text=await complete(env,instructions(data.style||'auto',data.topic),{notes,perspective:data.perspective});
+    const {body:text,visual}=await writeStory(complete,env,instructions(data.style||'auto',data.topic),{notes,perspective:data.perspective});
     if(text==='SKIP'||/https?:\/\/|www\./i.test(text))return error('Add more facts or an example and try again.',422);
     const body=formatPost(text)+(url?'\n\nSource: '+url:'');
     if(body.length>2900)return error('Shorten the notes and try again.');
-    return json({body});
+    return json({body,visual});
   }
   if(action==='save'){
     if(typeof data.body!=='string'||!data.body.trim()||data.body.length>2900||
        typeof data.day!=='string'||!valid(data.day)||!['auto','none','cover'].includes(data.mode))return error('Check the date, text and image choice.');
-    const args=[data.day,data.body.trim(),data.mode,data.topic??null,Date.now()];
+    const visual=readStory(data.visualPlan);
+    const args=[data.day,data.body.trim(),data.mode,data.topic??null,Date.now(),visual?JSON.stringify(visual):null];
     const row=data.id?
-      await db.prepare("UPDATE OR IGNORE beta_posts SET day=?,body=?,mode=?,topic=COALESCE(?,topic),modified=?,version=version+1 WHERE id=? AND member=(SELECT member FROM beta_sessions WHERE id=?) AND version=? AND status='draft' RETURNING "+fields)
+      await db.prepare("UPDATE OR IGNORE beta_posts SET day=?,body=?,mode=?,topic=COALESCE(?,topic),modified=?,visual_plan=?,version=version+1 WHERE id=? AND member=(SELECT member FROM beta_sessions WHERE id=?) AND version=? AND status='draft' RETURNING "+fields)
         .bind(...args,data.id,s.id,data.version).first():
-      await db.prepare("INSERT OR IGNORE INTO beta_posts(day,body,mode,topic,modified,id,member) SELECT ?,?,?,COALESCE(?,'knowledge'),?,?,member FROM beta_sessions WHERE id=? RETURNING "+fields)
+      await db.prepare("INSERT OR IGNORE INTO beta_posts(day,body,mode,topic,modified,visual_plan,id,member) SELECT ?,?,?,COALESCE(?,'knowledge'),?,?,?,member FROM beta_sessions WHERE id=? RETURNING "+fields)
         .bind(...args,crypto.randomUUID(),s.id).first();
     return row?json({row}):error('Date already taken or draft changed. Reload your calendar.',409);
   }

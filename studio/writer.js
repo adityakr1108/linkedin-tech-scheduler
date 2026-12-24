@@ -34,4 +34,4 @@ export async function complete(env,prompt,material){
     throw Error('AI providers unavailable');
   }
 }
-export const guidance='Teach one concept in ordinary words. Define unfamiliar terms on first use, spell out acronyms or avoid them. Explain the cause, mechanism and practical effect with a specific example and a limitation. For a breakdown, include exactly three concise lines in the form “• Short label — Short explanation.” Use a label under 22 characters and an explanation under 78 characters. These lines also serve as standalone image captions.';
+export const guidance='Teach one concept in ordinary words. Define unfamiliar terms on first use, spell out acronyms or avoid them. Explain the mechanism through a concrete example and mention a limitation when the evidence supports it.';

@@ -2,6 +2,7 @@ import {typeName,typeHint,typeOptions} from './post-types.js';
 import {openSchedule} from './schedule-ui.js';
 import {defaults} from './plan.js';
 import {drawVisual,snapshot} from './visual.js';
+import {readStory} from './story.js';
 import {composeMarkup,setupComposer} from './member-composer.js';
 import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,FlaskConical,Menu,Clock3,PenLine} from 'lucide';
 
@@ -305,6 +306,7 @@ function edit(day,writer=false){
     '<footer class="member-compose-footer">'+(row?btn('remove','Delete',Trash2,'danger'):'')+
     btn('save','Save draft',Check)+btn('review','Review post',ArrowRight,'primary')+'</footer>');
   panel.classList.add('member-composer');
+  let visualPlan=readStory(row?.visual_plan);
   panel.querySelector('.member-compose-footer').prepend($('feedback'));
   $('mode').value=row?.mode||'auto';
   $('kind').value=row?.topic||defaultType;
@@ -317,9 +319,11 @@ function edit(day,writer=false){
     const value=$('body').value.trim(),mode=$('mode').value;
     $('copy').textContent=value||'Your preview will appear here.';
     const image=$('image');image.hidden=!value||mode==='none';
-    if(!image.hidden)drawVisual(image,value,$('kind').value,mode,user);
+    if(!image.hidden)drawVisual(image,value,$('kind').value,mode,user,visualPlan);
   }
   $('mode').onchange=draw;$('kind').onchange=draw;$('research').onchange=draw;setupComposer(panel,draw);
+  $('body').addEventListener('input',()=>{visualPlan=null;draw()});
+  $('kind').addEventListener('change',()=>{visualPlan=null;draw()});
   listen('write',async()=>{
     if($('body').value&&!confirm('Replace the editor text with a new draft?'))return;
     $('feedback').textContent='Writing…';
@@ -328,14 +332,14 @@ function edit(day,writer=false){
     if(research)$('feedback').textContent='Finding a recent announcement and writing…';
     const result=await call('write',{notes,perspective,topic,research,style:$('writingStyle').value});
     if(topic!==$('kind').value||notes!==$('notes').value||perspective!==$('perspective').value||original!==$('body').value){note('Your inputs changed. Generate a fresh draft.');return}
-    $('body').value=result.body;$('body').dispatchEvent(new Event('input'));$('feedback').textContent='Check the facts and source before sharing.';
+    $('body').value=result.body;$('body').dispatchEvent(new Event('input'));visualPlan=readStory(result.visual);draw();$('feedback').textContent='Check the facts and graphic before sharing.';
   });
   if(row)listen('remove',async()=>{
     if(!confirm('Delete this draft?'))return;
     await call('remove',{id:row.id,version:row.version});panel.close();await calendar();
   });
   async function save(review){
-    const {row:saved}=await call('save',{topic:$('kind').value,id:row?.id,version:row?.version,day:$('date').value,body:$('body').value,mode:$('mode').value});
+    const {row:saved}=await call('save',{topic:$('kind').value,id:row?.id,version:row?.version,day:$('date').value,body:$('body').value,mode:$('mode').value,visualPlan});
     await calendar(saved.day.slice(0,7));
     if(review)reviewPost(saved);else{panel.close();note('Draft saved')}
   }
@@ -345,7 +349,7 @@ function reviewPost(row){
   modal('Review post','<p>You’re about to share publicly as <strong>'+esc(user)+'</strong>. Publishing sends it immediately, even if the planned date is later.</p>'+
     '<section class="preview"><div class="copy">'+esc(row.body)+'</div><canvas id="final"></canvas></section><footer>'+btn('back','Edit draft')+btn('publish','Publish now',Send,'primary')+'</footer>');
   const image=$('final');
-  if(row.mode==='none')image.hidden=true;else drawVisual(image,row.body,row.topic,row.mode,user);
+  if(row.mode==='none')image.hidden=true;else drawVisual(image,row.body,row.topic,row.mode,user,readStory(row.visual_plan));
   listen('back',()=>edit(row.day));
   listen('publish',async()=>{
     const visual=snapshot(image,row.mode);

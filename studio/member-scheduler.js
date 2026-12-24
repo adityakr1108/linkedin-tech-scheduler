@@ -1,5 +1,6 @@
 import lessons from './lessons.json' with {type:'json'};
 import {complete} from './writer.js';
+import {writeStory} from './story.js';
 import {instructions,formatPost} from './post.js';
 import {allow} from './auth.js';
 const hour=3600000;
@@ -24,12 +25,13 @@ async function generate(env,row,day,rule,getNews){
   const active=" FROM beta_schedules s JOIN beta_members m USING(member) WHERE s.member=? AND revision=? AND revoked_at IS NULL AND json_extract(plan,'$.paused')=0";
   if(!await db.prepare('SELECT 1'+active+' AND NOT EXISTS(SELECT 1 FROM beta_posts WHERE member=? AND day=?)')
     .bind(member,revision,member,day).first())return 'Skipped';
-  const result=await complete(env,instructions(plan.style,rule.topic)+' Choose a distinct new angle from the supplied facts. Avoid repeating prior topics. Return SKIP if unsupported.',
+  const story=await writeStory(complete,env,instructions(plan.style,rule.topic)+' Choose a distinct new angle from the supplied facts. Avoid repeating prior topics. Return SKIP if unsupported.',
     {notes:source.notes,perspective:plan.perspective,prior:prior.slice(0,15)});
+  const result=story.body;
   const body=formatPost(result)+(source.url?'\n\nSource: '+source.url:'');
   if(!result||result==='SKIP'||/https?:\/\/|www\./i.test(result)||body.length>2900||prior.includes(body.split('\n')[0].slice(0,95)))return 'No suitable draft';
-  const saved=await db.prepare('INSERT OR IGNORE INTO beta_posts(id,member,day,body,topic,mode,modified) SELECT ?,s.member,?,?,?,?,?'+active+' RETURNING id')
-    .bind(crypto.randomUUID(),day,body,rule.topic,plan.mode,Date.now(),member,revision).first();
+  const saved=await db.prepare('INSERT OR IGNORE INTO beta_posts(id,member,day,body,topic,mode,modified,visual_plan) SELECT ?,s.member,?,?,?,?,?,?'+active+' RETURNING id')
+    .bind(crypto.randomUUID(),day,body,rule.topic,plan.mode,Date.now(),story.visual?JSON.stringify(story.visual):null,member,revision).first();
   return saved?'Draft ready':'Skipped';
 }
 
