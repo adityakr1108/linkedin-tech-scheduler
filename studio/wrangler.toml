@@ -8,6 +8,9 @@ routes = [{ pattern = "studio.adityakr1108.tech", custom_domain = true }]
 [observability]
 enabled = true
 
+[observability.issues]
+enabled = true
+
 [triggers]
 # Hourly on the hour in India. Clean sessions and prepare opt-in member drafts.
 crons = ["30 * * * *"]

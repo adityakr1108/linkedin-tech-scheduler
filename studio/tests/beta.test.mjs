@@ -269,6 +269,25 @@ test('uncertain delivery is locked and cannot be resent',async t=>{
   assert.equal((await a.act('calendar',{month})).data.posts[0].status,'unconfirmed');
   assert.equal(x.sends.length,1);
 });
+test('LinkedIn rejection identifies reconnect and keeps the draft editable',async t=>{
+  const x=setup(t),a=await x.login('one'),{row}=(await a.save('Review again')).data;
+  globalThis.fetch.mock.mockImplementation(async()=>new Response('private provider details',{status:401}));
+  const result=await a.act('publish',{...row,visual:'none',confirm:true});
+  assert.equal(result.status,502);
+  assert.match(result.data.error,/Reconnect LinkedIn/);
+  assert.doesNotMatch(result.data.error,/private provider details/);
+  assert.equal((await a.act('calendar',{month})).data.posts[0].status,'draft');
+});
+test('image registration rejection reports image access and leaves draft editable',async t=>{
+  const x=setup(t),a=await x.login('one');
+  const {row}=(await a.act('save',{day,mode:'auto',body:'Image draft'})).data;
+  const visual=Buffer.from('89504e470d0a1a0a0000000d49484452000004b0000002f8'+'00'.repeat(200)+'0000000049454e44ae426082','hex').toString('base64');
+  globalThis.fetch.mock.mockImplementation(async()=>new Response('',{status:403}));
+  const result=await a.act('publish',{...row,visual,confirm:true});
+  assert.equal(result.status,502);
+  assert.match(result.data.error,/image access/);
+  assert.equal((await a.act('calendar',{month})).data.posts[0].status,'draft');
+});
 test('an image draft requires the preview and uploads those exact bytes with the same member token',async t=>{
   const x=setup(t),a=await x.login('one');
   const {row}=(await a.act('save',{day,mode:'auto',body:'Picture'})).data;
