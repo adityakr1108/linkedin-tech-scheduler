@@ -116,6 +116,14 @@ class TestPublishing(TestCase):
             self.assertEqual(app.reviewed_draft("news",[a,b],[]), (b,POST))
             gen.assert_called_with("news",[b],[])
 
+    def test_groq_failure_retries_smaller_input_and_fails_closed(self):
+        a, b = {"url":"a"}, {"url":"b"}
+        with patch("scheduler.time.sleep"), patch("scheduler.draft",side_effect=app.GenerationFailed("Groq HTTP 400")) as gen:
+            with self.assertRaises(app.GenerationFailed):
+                app.reviewed_draft("news",[a,b],[])
+            self.assertEqual(gen.call_count,2)
+            gen.assert_called_with("news",[a],[])
+
     def test_preview_never_posts(self):
         self.api.side_effect = [{"sub": "member123"}, result({"index": 0, "post": POST}),
                                 result({"approved": True})]

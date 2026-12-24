@@ -27,6 +27,10 @@ class DraftDeclined(RuntimeError):
         self.url = url
 
 
+class GenerationFailed(RuntimeError):
+    pass
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -50,6 +54,8 @@ def api(url, secret, data=None, method=None):
                 return response.headers.get("X-RestLi-Id", "created")
             return json.load(response)
     except HTTPError as exc:
+        if url == GROQ and exc.code in (400, 429, 500, 502, 503, 504):
+            raise GenerationFailed(f"Groq HTTP {exc.code}. No unreviewed text will be posted.") from None
         hint = ""
         if url == REVIEW:
             try:
@@ -301,6 +307,10 @@ def send_for_review(now, test_topic=None):
 def reviewed_draft(topic, options, history):
     try:
         return draft(topic, options, history)
+    except GenerationFailed as exc:
+        print(str(exc), "Retrying once with a single source.")
+        time.sleep(65)
+        return draft(topic, options[:1], history)
     except DraftDeclined as exc:
         if topic != "news" or len(options) < 2:
             raise
