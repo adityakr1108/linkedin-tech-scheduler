@@ -2,7 +2,7 @@
 
 LESSONS = [
     ("Safe retries", "https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/",
-     "After a timeout the server may already have committed the operation. Reuse one caller-provided request ID for retries of the same intent. Reject reuse with different parameters. Record the request ID atomically with the mutation."),
+     "After a timeout the server may already have committed the operation. A new request ID represents a new intent, even with identical parameters. Never reject an operation merely because its ID is new. For the same caller, same ID and same parameters, return an equivalent response without repeating the mutation. Reject reuse of the SAME ID with changed parameters. Record the request ID atomically with the mutation."),
     ("Go cancellation", "https://go.dev/doc/database/cancel-operations",
      "Pass a request context to QueryContext. Derive a timeout with context.WithTimeout and defer cancel to release resources. A child can stop early when its parent is cancelled."),
     ("Reading a PostgreSQL query plan", "https://www.postgresql.org/docs/current/using-explain.html",
