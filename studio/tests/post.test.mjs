@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {formatPost,instructions} from '../post.js';
+import {formatPost,plainPost,instructions} from '../post.js';
 
 test('separates the lead, question and tags without changing the copy',()=>{
   const draft='What if Redis restarts? Suppose the cart lives in Redis. Would you restore it? #Redis #Backend';
@@ -25,4 +25,17 @@ test('infers audience and intent without imposing an engineering voice on every 
   assert.match(prompt,/audience, goal, key takeaway, angle and desired depth/);
   assert.match(prompt,/Career advice/);
   assert.doesNotMatch(instructions('auto','story'),/Teach one concept|thoughtful engineer/);
+});
+test('converts generated Markdown schedules and emphasis to LinkedIn text',()=>{
+  const input='**Weekly template**\n\n\\| Day \\| Activity \\|\n\\|-----|----------|\n\\| Mon | **Coding** |\n\\| Sat | Mock interview |';
+  const text=plainPost(input);
+  assert.match(text,/Weekly template/);
+  assert.match(text,/• Mon — Coding/);
+  assert.match(text,/• Sat — Mock interview/);
+  assert.doesNotMatch(text,/\\|\*\*|\|/);
+  assert.equal(formatPost('• **Coding practice** – Solve a problem.'),'• Coding practice – Solve a problem.');
+});
+test('preserves ordinary pipes and links in prose',()=>{
+  assert.equal(plainPost('Use a | b in the example.'),'Use a | b in the example.');
+  assert.equal(plainPost('Read [the guide](https://example.com/a).'),'Read the guide (https://example.com/a).');
 });

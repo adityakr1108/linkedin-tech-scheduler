@@ -3,8 +3,41 @@ import {guidance} from './writer.js';
 // Applied only to drafts before review. Never format a saved post during publication.
 const listItem=/^(?:[•→◦▪✓]|\d+[.)])\s/u;
 const sentences=typeof Intl.Segmenter==='function'?new Intl.Segmenter('en',{granularity:'sentence'}):null;
+// LinkedIn's text composer displays Markdown punctuation literally.
+export function plainPost(input){
+  let text=input.replace(/\r\n?/g,'\n');
+  if(!text.includes('\n')&&(text.match(/\\n/g)||[]).length>1)text=text.replace(/\\n/g,'\n');
+  const lines=text.split('\n').map(line=>line
+    .replace(/\\([*#|_`])/g,'$1').replace(/\\\s*$/,'').trim());
+  const cells=line=>line.replace(/^\||\|$/g,'').split('|').map(s=>s.trim());
+  const separator=line=>line.includes('|')&&cells(line).every(s=>/^:?-{3,}:?$/.test(s));
+  const inline=line=>line.replace(/^#{1,6}\s+/,'').replace(/^>\s?/,'')
+    .replace(/\*\*([^*\n]+)\*\*/g,'$1').replace(/__([^_\n]+)__/g,'$1')
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,:;!?]|$)/g,'$1$2')
+    .replace(/`([^`\n]+)`/g,'$1')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,'$1 ($2)');
+  const result=[];
+  for(let i=0;i<lines.length;i++){
+    if(lines[i].includes('|')&&i+2<lines.length&&separator(lines[i+1])&&
+      lines[i+2].includes('|')&&cells(lines[i+2]).length===cells(lines[i]).length){
+      const headings=cells(lines[i]);i+=2;
+      for(;i<lines.length&&lines[i].includes('|');i++){
+        const row=cells(lines[i]).map(inline);
+        if(row.length!==headings.length)break;
+        const rest=row.slice(1).map((s,j)=>headings.length>2?headings[j+1]+': '+s:s).join(' · ');
+        result.push('• '+row[0]+' — '+rest);
+      }
+      i--;continue;
+    }
+    let line=lines[i];
+    if(/^(?:`{3,}|~{3,})/.test(line)||/^(?:-{3,}|\*{3,}|_{3,})$/.test(line))continue;
+    line=inline(line);
+    result.push(line);
+  }
+  return result.join('\n');
+}
 export function formatPost(input){
-  const lines=input.replace(/\r\n?/g,'\n').trim().split('\n');
+  const lines=plainPost(input).trim().split('\n');
   const blocks=[];
   let inList=false;
   for(let line of lines){
@@ -55,6 +88,6 @@ export function instructions(style,topic='knowledge'){
     'Choose an opening and structure that fit the intended message. Keep the opening concise. Avoid hype and labels like Hook, Takeaway or Conclusion.',
     ['knowledge','howto','career'].includes(topic)?guidance:'Explain unfamiliar terms when needed. Keep the voice and structure appropriate to the selected type and the user’s content.',
     layout[0]==='brief'?'':'Usually aim for 95–145 words, adapting to the topic and explicit length preferences.',layout[2],
-    'Write in a natural, human voice suited to the inferred audience and topic. Use varied sentences and short paragraphs. Avoid repeating the hook, stock phrases and redundant lists. Use bullets when useful for the selected format. Separate paragraphs with a blank line. Use up to two relevant hashtags when appropriate. Avoid markdown and introductory commentary.'
+    'Write in a natural, human voice suited to the inferred audience and topic. Synthesize the notes into a polished post with a clear through-line, preserving the user’s useful details. Rewrite in your own words unless the user explicitly asks to preserve wording. Use varied sentences and short paragraphs. Avoid repeating the hook, stock phrases and redundant lists. Use plain Unicode bullets when useful. Separate paragraphs with a blank line. Use up to two relevant hashtags when appropriate. Output plain text for LinkedIn. Never use Markdown bold, headings, tables, code fences or escaped formatting. Express schedules as simple readable lines. Avoid introductory commentary.'
   ].join(' ');
 }
