@@ -82,6 +82,14 @@ def plain_text(post):
     return re.sub(r"\x60([^\x60\n]+)\x60", r"\1", post).strip()
 
 
+def prepare_post(topic, text):
+    post = plain_text(text)
+    # Keep the framing visible to the reader AND the reviewer.
+    if topic == "knowledge" and post and not re.match(r"(?i)^(imagine|suppose|what if|hypothetical scenario)\b", post):
+        return "Imagine this.\n\n" + post
+    return post
+
+
 def evidence(item):
     # The model has no need for the full URL. Append it from the original
     # allowlisted candidate only after the draft passes review.
@@ -123,7 +131,8 @@ if the sole issue is a factual overreach that can be removed using this evidence
 
 def draft(topic, options, history):
     task = ("Teach the supplied engineering concept through a realistic hypothetical "
-            "example explicitly framed as hypothetical. Show the practical "
+            "example. Start with 'Imagine' or 'Suppose'. Never report an incident "
+            "as real or name an affected company. Show the practical "
             "failure, a solution and a trade-off." if topic == "knowledge" else
             "Choose one consequential new AI model, developer tool or platform change. "
             "Prefer a concrete release. Name the publisher, what changed and what an "
@@ -147,7 +156,7 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
     if type(idx) is not int or not 0 <= idx < len(options):
         raise RuntimeError("No suitable verified topic. Skipping.")
     source = options[idx]
-    post = plain_text(result["post"])
+    post = prepare_post(topic, result["post"])
     issue = format_issue(post, source["url"])
     audit = None if issue else review(source, post)
     if issue or (audit["approved"] is False and audit.get("correctable") is True):
@@ -159,7 +168,7 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
                       {"index": {"type": "integer"}, "post": {"type": "string"}})
         if retry["index"] != 0:
             raise RuntimeError("No suitable replacement draft. Skipping.")
-        post = plain_text(retry["post"])
+        post = prepare_post(topic, retry["post"])
         issue = format_issue(post, source["url"])
         if issue:
             raise RuntimeError(f"Replacement draft rejected ({issue}). Skipping.")

@@ -27,6 +27,11 @@ def history(rows):
 
 
 class TestSources(TestCase):
+    def test_scenario_label_only_for_lessons(self):
+        self.assertEqual(app.prepare_post("knowledge", POST), "Imagine this.\n\n" + POST)
+        self.assertEqual(app.prepare_post("knowledge", "Suppose " + POST), "Suppose " + POST)
+        self.assertEqual(app.prepare_post("news", POST), POST)
+
     def test_slots(self):
         self.assertEqual(app.slot(MON), ("2026-12-28", "knowledge"))
         self.assertEqual(app.slot(THU), ("2026-12-31", "news"))
