@@ -82,19 +82,25 @@ test('verified email codes create isolated sessions without LinkedIn sign-in',as
   const a=await x.login('one'),b=await x.login('two','b'.repeat(64));
   const bound=await a.act('email-bind-request',{email:'one@example.com'});
   assert.equal(bound.status,200);
-  const pin=mail[0].text.match(/code is (\d{8})/)[1];
+  assert.equal(mail[0].from.email,'no-reply@adityakr1108.tech');
+  assert.equal(mail[0].subject,'Verify your Studio email');
+  assert.match(mail[0].html,/Verify your email/);
+  assert.match(mail[0].html,/VERIFICATION CODE/);
+  const pin=mail[0].text.match(/Verification code: (\d{8})/)[1];
   const cookie=bound.cookies[0]+'; '+a.cookie;
   assert.equal((await x.call('email-bind-verify',{tag:b.session.data.tag,code:pin},bound.cookies[0]+'; '+b.cookie)).status,401);
   // Request again after the address rate limit for the correct session.
   x.sql.exec('DELETE FROM studio_auth WHERE id LIKE \'limit-%\'');
   const retry=await a.act('email-bind-request',{email:'one@example.com'});
-  const next=mail.at(-1).text.match(/code is (\d{8})/)[1];
+  const next=mail.at(-1).text.match(/Verification code: (\d{8})/)[1];
   assert.equal((await x.call('email-bind-verify',{tag:a.session.data.tag,code:next},retry.cookies[0]+'; '+a.cookie)).status,200);
   x.sql.exec('DELETE FROM studio_auth WHERE id LIKE \'limit-%\'');
   const unknown=await x.call('email-request',{email:'unknown@example.com'});
   assert.equal(unknown.status,200);assert.equal(mail.length,2);
   const request=await x.call('email-request',{email:'ONE@example.com'});
-  const loginCode=mail.at(-1).text.match(/code is (\d{8})/)[1];
+  assert.equal(mail.at(-1).from.email,'no-reply@adityakr1108.tech');
+  assert.match(mail.at(-1).html,/Sign in to Studio/);
+  const loginCode=mail.at(-1).text.match(/Verification code: (\d{8})/)[1];
   const verified=await x.call('email-verify',{code:loginCode},request.cookies[0]);
   assert.equal(verified.status,200);
   const calendar=await x.call('calendar',{month},verified.cookies[0]);

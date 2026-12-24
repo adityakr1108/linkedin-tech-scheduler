@@ -1,4 +1,5 @@
 import {allow,random,json,error} from './auth.js';
+import {memberOtpEmail} from './otp-email.js';
 const utf=new TextEncoder(), minute=60000;
 const challenge='__Host-member-code';
 const cookie=(value,seconds)=>challenge+'='+value+'; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age='+seconds;
@@ -43,9 +44,7 @@ export async function memberEmail(req,env,action,data,s,helpers){
       await db.prepare('INSERT INTO beta_email_codes(id,member,email_hash,purpose,secret,expires,attempts) VALUES(?,?,?,?,?,?,0)')
         .bind(id,target,emailHash,binding?'bind':'login',await mac(env,'code:'+nonce+pin),now+10*minute).run();
       try{
-        await env.MAIL.send({from:{name:'Studio',email:'contact@adityakr1108.tech'},to:email,
-          subject:'Your Studio sign-in code',
-          text:'Your Studio verification code is '+pin+'. It expires in 10 minutes. Enter it only in the browser that requested it. Never share this code.'});
+        await env.MAIL.send({...memberOtpEmail(pin,binding),to:email});
       }catch{
         await db.prepare('DELETE FROM beta_email_codes WHERE id=?').bind(id).run();
         console.warn('member_email_delivery_failed');
