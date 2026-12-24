@@ -56,21 +56,24 @@ async function start(req,env,data){
     redirect_uri:callback,state,scope:'openid profile w_member_social'});
   return json({url:'https://www.linkedin.com/oauth/v2/authorization?'+query},200,[cookie(loginCookie,browser,600)]);
 }
-async function finish(req,env,params){
+async function finish(req,env,params,trace){
+  trace.stage='state';
   const browser=read(req,loginCookie), state=params.get('state'), code=params.get('code');
   if(!browser||!/^[a-f0-9]{64}$/.test(state||'')||!ready(env))return redirect('expired');
   const db=env.DB;
   const flow=await db.prepare('DELETE FROM beta_oauth WHERE id=? AND expires>? RETURNING invite')
     .bind(await hash('directory-v1:'+state+browser),Date.now()).first();
   if(!flow||!code||params.has('error'))return redirect('expired');
+  trace.stage='token';
   const token=await fetch('https://www.linkedin.com/oauth/v2/accessToken',{
-    method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+    method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),
     body:new URLSearchParams({grant_type:'authorization_code',code,redirect_uri:callback,
       client_id:env.LINKEDIN_CLIENT_ID.trim(),client_secret:env.LINKEDIN_CLIENT_SECRET.trim()})});
   if(!token.ok){
     console.warn('beta_oauth_token_rejected',token.status);
     return redirect('token');
   }
+  trace.stage='grant';
   const grant=await token.json();
   if(!grant.access_token||!Number.isInteger(grant.expires_in)||grant.expires_in<90||
     (grant.scope&&!grant.scope.split(/[ ,]+/).includes('w_member_social'))){
@@ -78,7 +81,8 @@ async function finish(req,env,params){
     return redirect('permissions');
   }
   // Use only the identity returned for this access token. Never trust a browser-supplied member ID.
-  const info=await fetch('https://api.linkedin.com/v2/userinfo',{redirect:'error',signal:AbortSignal.timeout(12000),
+  trace.stage='identity';
+  const info=await fetch('https://api.linkedin.com/v2/userinfo',{redirect:'manual',signal:AbortSignal.timeout(12000),
     headers:{Authorization:'Bearer '+grant.access_token}});
   if(!info.ok){
     console.warn('beta_oauth_identity_rejected',info.status);
@@ -86,6 +90,7 @@ async function finish(req,env,params){
   }
   const {sub:member,name}=await info.json();
   if(typeof member!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(member))return redirect('identity');
+  trace.stage='encryption';
   const now=Date.now(),seconds=Math.min(12*3600,grant.expires_in-60),expires=now+seconds*1000;
   const raw=random(),id=await hash(raw);
   const display=String(name||'LinkedIn member').slice(0,90);
@@ -93,6 +98,7 @@ async function finish(req,env,params){
   const directoryName=await seal(env,'directory-v1',member,now,display);
   // D1 batches are transactional. A new account can only be created from an unspent invitation.
   const old=read(req,sessionCookie);
+  trace.stage='storage';
   const [, , , ,saved]=await db.batch([
     db.prepare('DELETE FROM beta_sessions WHERE id=?').bind(old?await hash(old):''),
     db.prepare('INSERT OR IGNORE INTO beta_members(member,joined,consent,admission) SELECT ?,?,?,id FROM beta_invites WHERE id=? AND expires>?')
@@ -228,8 +234,9 @@ async function directory(env,page=0){
 export async function beta(req,env,url){
   const path=url.pathname;
   if(req.method==='GET'&&path==='/beta/callback'){
-    try{return await finish(req,env,url.searchParams)}catch{
-      console.warn('beta_oauth_callback_exception');
+    const trace={stage:'callback'};
+    try{return await finish(req,env,url.searchParams,trace)}catch{
+      console.warn('beta_oauth_callback_exception',trace.stage);
       return redirect('failed');
     }
   }
