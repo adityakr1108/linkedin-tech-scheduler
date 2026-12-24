@@ -176,3 +176,54 @@ body:has(.member-calendar) header>div,.member-calendar{width:min(92%,1440px)}
   .member-calendar .grid .published{background:#278451}
   .member-calendar .cal-legend{padding:10px 12px;gap:12px}
 }
+
+/* Member workspace navigation */
+body:has(.member-shell){background:#f7f6f4}
+.member-shell{display:grid;grid-template-columns:235px minmax(0,1fr);min-height:100dvh}
+.member-sidebar{position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;padding:25px 17px 17px;background:#fff;border:0;border-right:1px solid var(--edge);border-radius:0}
+.member-links{min-height:0;overflow:auto;scrollbar-width:thin}
+.member-brand{display:flex;align-items:center;gap:9px;color:var(--ink);text-decoration:none;font-size:27px;font-weight:780;letter-spacing:-1.3px;margin:0 10px 23px}
+.member-channel{display:flex;align-items:center;gap:11px;padding:14px 10px;border-block:1px solid var(--edge);font-size:14px;font-weight:630}
+.member-channel small,.member-profile small{display:block;font-size:12px;font-weight:450}
+.member-li{width:30px;height:30px;border-radius:4px;background:#0a66c2;color:white;font:bold 24px/30px Arial;text-align:center;letter-spacing:-1px}
+.member-sidebar h4{margin:22px 11px 8px;color:#76767d;font-size:10px;font-weight:650;letter-spacing:.12em;text-transform:uppercase}
+.member-sidebar nav{display:grid;gap:3px}
+.member-nav{width:100%;justify-content:flex-start;gap:11px;height:41px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:#585b63;font-size:13px;font-weight:550}
+.member-nav svg{flex:none}
+.member-nav.active{background:#fff0e9;color:#bb3918;font-weight:680}
+.member-nav:hover{background:#f6f5f2;color:var(--ink)}
+.member-profile{margin-top:auto;padding:15px 5px 0;border:0;border-top:1px solid var(--edge);border-radius:0;justify-content:flex-start;text-align:left;gap:9px;min-width:0;background:transparent}
+.member-profile>span{min-width:0;overflow-wrap:anywhere;flex:1}
+.member-profile>svg{color:#686b72;flex:none}
+.member-main{min-width:0}
+.member-crumb{display:flex;align-items:center;gap:9px;height:65px;padding:0 clamp(18px,3vw,48px);border-bottom:1px solid var(--edge);background:white;color:var(--grey);font-size:13px}
+.member-crumb strong{color:var(--ink);font-weight:600}
+.member-crumb small{margin-left:auto;display:flex;align-items:center;gap:5px}
+.member-menu,.member-shade{display:none}
+.member-shell .member-calendar,.member-content{width:min(94%,1400px);margin:0 auto;padding:32px 0 48px}
+.member-content .bar{align-items:end;margin-bottom:24px}
+.member-content h1{margin:7px 0 4px}
+.member-list{border-radius:16px}
+.member-list-head{display:flex;align-items:center;justify-content:space-between;padding:18px 21px}
+.member-post{display:flex;justify-content:flex-start;gap:12px;width:100%;border:0;border-top:1px solid var(--edge);border-radius:0;padding:15px 21px;text-align:left;background:white}
+.member-post>span{flex:1;min-width:0}
+.member-post small,.member-post strong{display:block}
+.member-post strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;font-weight:580}
+.member-post>svg{color:var(--grey);flex:none}
+.member-status{font-size:11px;font-weight:650;font-style:normal;background:#fff0e8;color:#a43a17;padding:4px 8px;border-radius:6px;white-space:nowrap}
+.member-status.published{background:#e3f4e9;color:#17623c}
+.member-pages{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:16px}
+@media(max-height:740px){.member-sidebar{padding-top:14px}.member-brand{margin-bottom:12px}.member-channel{padding-block:9px}.member-sidebar h4{margin-top:14px}.member-nav{height:36px}}
+@media(max-width:920px){
+  .member-shell{display:block}
+  .member-sidebar{position:fixed;left:-260px;top:0;width:245px;z-index:10;transition:left .18s ease}
+  .member-shell.menu-open .member-sidebar{left:0}
+  .member-menu{display:inline-flex;padding:7px;border-radius:8px}
+  .member-shell.menu-open .member-shade{display:block;position:fixed;inset:0;z-index:9;background:#18191d66;border:0;border-radius:0}
+}
+@media(max-width:600px){
+  .member-shell .member-calendar,.member-content{width:94%;padding-top:20px}
+  .member-crumb{height:54px;padding-inline:12px;gap:6px}
+  .member-content .bar{align-items:start}
+  .member-post{padding:13px 12px;gap:7px}
+}

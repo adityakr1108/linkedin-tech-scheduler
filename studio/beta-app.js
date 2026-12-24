@@ -2,7 +2,7 @@ import {typeName,typeHint,typeOptions} from './post-types.js';
 import {openSchedule} from './schedule-ui.js';
 import {defaults} from './plan.js';
 import {drawVisual,snapshot} from './visual.js';
-import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3} from 'lucide';
+import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,FlaskConical,Menu,Clock3} from 'lucide';
 
 const $=id=>document.getElementById(id);
 const app=$('app'), panel=$('panel'), notice=$('notice');
@@ -14,6 +14,7 @@ const pretty=(day,format={weekday:'short',day:'numeric',month:'short'})=>new Dat
 const dateKey=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 const today=dateKey(new Date()),initials=()=>esc(user.split(/\s+/).slice(0,2).map(v=>v.charAt(0)).join('').toUpperCase());
 let month=today.slice(0,7),user='',tag='',posts=[],defaultType='custom',busy=false,timer;
+let memberView='calendar',listPage=0,listRequest=0,memberPlan;
 const route=location.pathname, incoming=new URLSearchParams(location.hash.slice(1)).get('invite')||'';
 const message=new URLSearchParams(location.search).get('notice');
 const inviteKey='studio-pending-invitation';
@@ -48,6 +49,55 @@ function listen(id,fn){
 }
 function shell(content,tools=''){
   app.innerHTML='<header><div>'+logo+'<nav>'+tools+'</nav></div></header>'+content;
+}
+const memberViews={
+  calendar:['Calendar',CalendarDays],queue:['Review queue',ClipboardCheck],
+  scheduled:['Scheduled',CalendarClock],published:['Published',CheckCheck],
+  all:['All posts',Archive],tests:['Test drafts',FlaskConical]
+};
+function memberFrame(content,view){
+  memberView=view;
+  const nav=key=>{
+    const [label,glyph]=memberViews[key];
+    return '<button type="button" data-view="'+key+'" class="member-nav '+(view===key?'active':'')+'" '+(view===key?'aria-current="page"':'')+'>'+icon(glyph)+label+'</button>';
+  };
+  app.innerHTML='<div class="member-shell"><aside class="member-sidebar"><div class="member-links">'+
+    '<a class="member-brand" href="/beta"><img src="/mark.svg" width="32" alt="">Studio</a>'+
+    '<div class="member-channel"><span class="member-li">in</span><span>LinkedIn<small>Personal profile</small></span></div>'+
+    '<h4>Workspace</h4><nav aria-label="Workspace">'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav>'+
+    '<h4>Tools</h4><nav aria-label="Tools"><button type="button" data-tool="write" class="member-nav">'+icon(Sparkles)+'AI writer</button>'+nav('tests')+
+    '<button type="button" data-tool="schedule" class="member-nav">'+icon(CalendarClock)+'Scheduler</button></nav></div>'+
+    '<button class="member-profile" id="account"><b class="avatar">'+initials()+'</b><span>'+esc(user)+'<small>Member</small></span>'+icon(LogOut)+'</button></aside>'+
+    '<button class="member-shade" aria-label="Close navigation"></button><main class="member-main">'+
+    '<div class="member-crumb"><button class="member-menu" aria-label="Open navigation">'+icon(Menu)+'</button><span>Studio</span>'+icon(ChevronRight)+
+    '<strong>'+memberViews[view][0]+'</strong><small>'+icon(Clock3)+' IST</small></div>'+content+'</main></div>';
+  const frame=app.querySelector('.member-shell');
+  app.querySelector('.member-menu').onclick=()=>frame.classList.toggle('menu-open');
+  app.querySelector('.member-shade').onclick=()=>frame.classList.remove('menu-open');
+  $('account').onclick=account;
+  for(const b of app.querySelectorAll('[data-view]'))b.onclick=()=>{
+    if(b.dataset.view!==memberView){listPage=0;showMemberView(b.dataset.view).catch(err=>note(err.message))}
+    else frame.classList.remove('menu-open');
+  };
+  for(const b of app.querySelectorAll('[data-tool]'))b.onclick=()=>{
+    frame.classList.remove('menu-open');
+    if(b.dataset.tool==='schedule')openMemberSchedule();
+    else {startMemberWriter().catch(err=>note(err.message))}
+  };
+}
+async function startMemberWriter(){
+  await calendar(today.slice(0,7));
+  const day=Array.from({length:31},(_,i)=>today.slice(0,8)+String(i+1).padStart(2,'0'))
+    .find(d=>d>=today&&new Date(d+'T12:00:00').getMonth()+1===Number(today.slice(5,7))&&!posts.some(p=>p.day===d));
+  if(!day){note('Choose an available date on the calendar to write a draft.');return}
+  edit(day,true);
+}
+function openMemberSchedule(){
+  openSchedule(memberPlan,false,async next=>{
+    await call('schedule',{plan:next});
+    note(next.paused?'Scheduler paused':'Schedule saved');
+    if(memberView==='calendar')calendar().catch(err=>note(err.message));
+  });
 }
 const privacyLink='<a href="/beta/privacy" target="_blank" rel="noopener">Privacy and terms</a>';
 function privacy(){
@@ -84,6 +134,7 @@ async function calendar(target=month){
   sessionStorage.removeItem(inviteKey);
   if(tag&&tag!==result.tag){location.reload();return}
   const plan=result.plan||defaults(false);
+  memberPlan=plan;
   ({tag,posts,name:user,defaultType='custom'}=result);month=target;
   const start=new Date(month+'-01T12:00:00');
   start.setDate(1-(start.getDay()+6)%7);
@@ -96,12 +147,11 @@ async function calendar(target=month){
     start.setDate(start.getDate()+1);
   }
   const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+typeName(p.topic)+' · '+status[p.status]+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
-  shell('<section class="wrap member-calendar"><div class="bar"><div><div class="cal-eyebrow">'+icon(CalendarDays)+' MEMBER WORKSPACE</div><h1>My calendar<span>.</span></h1><p>Plan, review and publish your LinkedIn posts.</p></div>'+
+  memberFrame('<section class="wrap member-calendar"><div class="bar"><div><div class="cal-eyebrow">'+icon(CalendarDays)+' MEMBER WORKSPACE</div><h1>My calendar<span>.</span></h1><p>Plan, review and publish your LinkedIn posts.</p></div>'+
     '<div class="plan-actions">'+btn('planner',plan.paused?'Scheduler · Off':'Scheduler',CalendarDays)+btn('create','New post',Plus,'primary')+'</div>'+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
     btn('today','Today')+'<button id="prev" aria-label="Previous month">'+icon(ChevronLeft)+'</button><button id="next" aria-label="Next month">'+icon(ChevronRight)+'</button></nav></div>'+
     '<div class="grid">'+cells+'</div><div class="cal-legend"><span><i></i> Planned</span><span><i></i> Draft</span><span><i></i> Published</span></div></section><section class="paper agenda"><div class="agenda-head"><div class="cal-eyebrow">'+icon(Layers3)+' MONTHLY AGENDA</div><h2>This month <small>'+posts.length+'</small></h2></div>'+
-    (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Choose a date on the calendar or create your first draft.</p></div>')+'</section></div></section>',
-    '<button id="account" aria-label="Account"><b class="avatar">'+initials()+'</b>'+esc(user)+'</button>');
+    (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Choose a date on the calendar or create your first draft.</p></div>')+'</section></div></section>','calendar');
   const move=delta=>{const d=new Date(month+'-01T12:00:00');d.setMonth(d.getMonth()+delta);return calendar(dateKey(d).slice(0,7))};
   listen('prev',()=>move(-1));listen('next',()=>move(1));listen('today',()=>calendar(today.slice(0,7)));
   listen('planner',()=>openSchedule(plan,false,async next=>{
@@ -110,8 +160,50 @@ async function calendar(target=month){
     calendar().catch(err=>note(err.message));
   }));
   listen('create',()=>edit(month===today.slice(0,7)?today:month+'-01'));
-  listen('account',account);
   for(const b of document.querySelectorAll('[data-day]'))b.onclick=()=>{if(!busy)edit(b.dataset.day)};
+}
+async function showMemberView(view,page=0){
+  const request=++listRequest;
+  if(view==='calendar'){await calendar();return}
+  if(view==='tests'){practice();return}
+  const result=await call('posts',{view,page});
+  if(request!==listRequest)return;
+  posts=result.posts;listPage=page;
+  const descriptions={
+    queue:'Your saved drafts, ready for review and a final publishing confirmation.',
+    scheduled:'Future planned drafts. Publishing requires your confirmation.',
+    published:'Posts confirmed on your LinkedIn profile.',
+    all:'Your saved drafts and publishing history.'
+  };
+  const rows=posts.map(p=>'<button type="button" class="member-post" data-id="'+esc(p.id)+'"><span><small>'+pretty(p.day)+' · '+typeName(p.topic)+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></span><em class="member-status '+p.status+'">'+(p.status==='draft'&&view==='scheduled'?'Planned':status[p.status]||p.status)+'</em>'+icon(ChevronRight)+'</button>').join('');
+  memberFrame('<section class="member-content"><div class="bar"><div><div class="cal-eyebrow">'+icon(memberViews[view][1])+' WORKSPACE</div><h1>'+memberViews[view][0]+'<span>.</span></h1><p>'+descriptions[view]+'</p></div>'+btn('create','New post',Plus,'primary')+'</div>'+
+    '<section class="paper member-list"><div class="member-list-head"><h2>Posts</h2><small>'+posts.length+' on this page</small></div>'+
+    (rows||'<div class="empty">'+icon(memberViews[view][1])+'<strong>No posts here yet</strong><p>Create a draft to get started.</p></div>')+'</section>'+
+    (page||result.more?'<div class="member-pages"><button id="older" '+(!page?'disabled':'')+'>Previous</button><small>Page '+(page+1)+'</small><button id="newer" '+(!result.more?'disabled':'')+'>Next</button></div>':'')+'</section>',view);
+  listen('create',()=>edit(today));
+  for(const b of app.querySelectorAll('[data-id]'))b.onclick=()=>{const p=posts.find(p=>p.id===b.dataset.id);if(p)edit(p.day)};
+  if($('older')){listen('older',()=>showMemberView(view,page-1));listen('newer',()=>showMemberView(view,page+1))}
+}
+let practiceDrafts=[];
+function practice(){
+  memberFrame('<section class="member-content"><div class="bar"><div><div class="cal-eyebrow">'+icon(FlaskConical)+' TOOLS</div><h1>Test drafts<span>.</span></h1><p>Try ideas privately in this tab. Practice drafts cannot be published and disappear on refresh.</p></div>'+btn('practiceNew','New test draft',Plus,'primary')+'</div>'+
+    '<section class="paper member-list"><div class="member-list-head"><h2>Practice workspace</h2><small>'+practiceDrafts.length+' drafts</small></div>'+
+    (practiceDrafts.map((p,i)=>'<button class="member-post" data-practice="'+i+'"><strong>'+esc(p.split('\n')[0])+'</strong>'+icon(ChevronRight)+'</button>').join('')||
+    '<div class="empty">'+icon(FlaskConical)+'<strong>No test drafts yet</strong><p>Use this space to experiment with your writing.</p></div>')+'</section></section>','tests');
+  listen('practiceNew',()=>practiceEdit());
+  for(const b of app.querySelectorAll('[data-practice]'))b.onclick=()=>practiceEdit(Number(b.dataset.practice));
+}
+function practiceEdit(index){
+  modal('Test draft','<p>Practice stays in this tab and cannot be published.</p><label>Post text<textarea id="practiceText" rows="8" maxlength="2900"></textarea></label><footer>'+
+    (index!==undefined?btn('practiceDelete','Delete',Trash2,'danger'):'')+btn('practiceSave','Save test draft',Check,'primary')+'</footer>');
+  $('practiceText').value=practiceDrafts[index]||'';
+  listen('practiceSave',()=>{
+    const body=$('practiceText').value.trim();
+    if(!body){$('feedback').textContent='Enter some text first.';return}
+    if(index===undefined)practiceDrafts.unshift(body);else practiceDrafts[index]=body;
+    panel.close();practice();note('Test draft saved in this tab');
+  });
+  if(index!==undefined)listen('practiceDelete',()=>{practiceDrafts.splice(index,1);panel.close();practice()});
 }
 function modal(title,body){
   panel.innerHTML='<div class="toolbar"><h2>'+title+'</h2><button aria-label="Close" id="close">'+icon(X)+'</button></div>'+body+'<div id="feedback" role="alert"></div>';
@@ -125,7 +217,7 @@ function account(){
   listen('out',async()=>{await call('logout');location.replace('/beta')});
   listen('delete',async()=>{if(confirm('Permanently delete your Studio workspace and all saved posts?')){await call('disconnect',{confirm:true});location.replace('/beta')}});
 }
-function edit(day){
+function edit(day,writer=false){
   const row=posts.find(p=>p.day===day);
   if(row&&row.status!=='draft'){
     modal(status[row.status],'<p>'+pretty(day)+' · '+typeName(row.topic)+'</p><div class="copy">'+esc(row.body)+'</div>'+
@@ -143,6 +235,7 @@ function edit(day){
     '<footer>'+(row?btn('remove','Delete',Trash2,'danger'):'')+btn('save','Save draft',Check)+btn('review','Review post',ArrowRight,'primary')+'</footer>');
   $('mode').value=row?.mode||'auto';
   $('kind').value=row?.topic||defaultType;
+  if(writer)panel.querySelector('details').open=true;
   function draw(){
     $('notes').placeholder=typeHint($('kind').value);
     const value=$('body').value.trim(),mode=$('mode').value;

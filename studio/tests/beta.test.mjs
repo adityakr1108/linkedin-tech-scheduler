@@ -76,6 +76,21 @@ function setup(t){
   return {sql,env,sends,uploads,call,login,begin,invite,issue,fail:()=>{fail=true}};
 }
 
+test('member workspace views are isolated and validate pagination',async t=>{
+  const x=setup(t);
+  const a=await x.login('one'),b=await x.login('two','b'.repeat(64));
+  await a.save('First member draft');
+  await b.save('Second member draft');
+  const first=(await a.act('posts',{view:'all',page:0})).data.posts;
+  assert.equal(first.length,1);
+  assert.equal(first[0].body,'First member draft');
+  assert.equal((await b.act('posts',{view:'queue',page:0})).data.posts[0].body,'Second member draft');
+  assert.equal((await a.act('posts',{view:'published',page:0})).data.posts.length,0);
+  assert.equal((await a.act('posts',{view:'all',page:-1})).status,400);
+  assert.equal((await a.act('posts',{view:'members',page:0})).status,400);
+  assert.equal((await x.call('posts',{view:'all',page:0})).status,401);
+});
+
 test('opt-in scheduler isolates members and skips paused, revoked, stale and duplicate runs',async t=>{
   const x=setup(t);
   let now=Date.parse(day+'T08:00:00+05:30');

@@ -132,6 +132,22 @@ async function memberAction(env,s,action,data){
     return json({name:s.name,tag:s.tag,posts:results,plan:await readPlan(db,s.member,false),defaultType:recent?.topic||'custom'});
   }
   if(data.tag!==s.tag)return error('Your account changed. Refresh before continuing.',403);
+  if(action==='posts'){
+    const filters={
+      queue:"status='draft'",
+      scheduled:"status='draft' AND day>=?",
+      published:"status='published'",
+      all:'1=1'
+    };
+    const filter=Object.hasOwn(filters,data.view)?filters[data.view]:null;
+    if(!filter||!Number.isSafeInteger(data.page)||data.page<0||data.page>10000)return error('Choose a valid view.');
+    // India calendar dates match the member scheduler.
+    const today=new Date(Date.now()+19800000).toISOString().slice(0,10);
+    const args=[s.member,...(data.view==='scheduled'?[today]:[]),51,data.page*50];
+    const {results}=await db.prepare('SELECT '+fields+' FROM beta_posts WHERE member=? AND '+filter+' ORDER BY day DESC LIMIT ? OFFSET ?')
+      .bind(...args).all();
+    return json({posts:results.slice(0,50),more:results.length>50});
+  }
   if(action==='schedule')return savePlan(db,s.member,data.plan,s);
   if(action==='logout'||action==='disconnect'){
     if(action==='disconnect'){
