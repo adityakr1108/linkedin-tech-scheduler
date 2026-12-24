@@ -301,7 +301,7 @@ function openPost(p=null,day='',writer=false,edit=false){
     '<div class="paneTabs">'+button('compose',editable?'Write':'Details',PenLine)+button('show','Preview',Globe2)+'</div>'+
     '<div class="split"><div class="formside">'+(p&&(!editable||p.test)?'<div class="line">'+topicTag(p.topic)+chip(p)+'</div><h3>'+dateString(p.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</h3><p>'+(p.test?'Test only · Cannot publish':timed(p)+' IST · Version '+p.version)+'</p>':choose)+
     (editable||p.state==='pending'?artPicker():'')+
-    (editable?composer(writer)+'<p class="note">'+(p?.state==='approved'?'Saving clears your approval. ':'')+'Check the preview and save before approving. Verify any AI-generated claims.</p>':
+    (editable?composer(writer)+(p?.state==='approved'?'<p class="note">Saving clears your approval.</p>':''):
     (p.state==='pending'?'<canvas id="thumbnail" width="900" height="570" aria-hidden="true" hidden></canvas>':'')+
     '<p class="note">'+(active?(p.state==='approved'?'This version is approved. Withdraw approval to put it back in the queue.':'Check the words and attachment before approving this version.'):'This version is read-only.')+'</p>'+
     (p.state==='claimed'?'<p>LinkedIn receipt unconfirmed. Check your profile before reposting.</p>':'')+

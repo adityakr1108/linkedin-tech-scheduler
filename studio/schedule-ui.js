@@ -38,7 +38,6 @@ export function openSchedule(plan,owner,save){
         <label>Attachment<select id="plan-image">${options(images)}</select></label>
       </div>
       <label>Audience &amp; perspective <small>Optional</small><textarea rows="2" id="plan-angle" maxlength="240" placeholder="For example, explain trade-offs to developers building their first API."></textarea></label>
-      <p>${owner?'Pausing also stops reminders and publishing on custom dates. Posts expire at their scheduled time.':'Enabled schedules use Cloudflare AI even when signed out. Review drafts before choosing Publish now.'} Keep private information out of your notes. Manual AI actions still use tokens.</p>
     </div>
     <div class="plan-foot"><span role="alert"></span>${off?'<button id="keep-off">Save paused</button>':''}
     <button id="save-plan">${off?(plan.revision?'Save &amp; resume':'Enable schedule'):'Save changes'}</button></div>`;
