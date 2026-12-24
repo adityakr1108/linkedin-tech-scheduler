@@ -4,6 +4,7 @@ import {defaults} from './plan.js';
 import {drawVisual,snapshot} from './visual.js';
 import {readStory} from './story.js';
 import {composeMarkup,setupComposer} from './member-composer.js';
+import {firstAvailableDay,nextMonth} from './member-dates.js';
 import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,FlaskConical,Menu,Clock3,PenLine} from 'lucide';
 
 const $=id=>document.getElementById(id);
@@ -89,11 +90,16 @@ function memberFrame(content,view){
   };
 }
 async function startMemberWriter(){
-  await calendar(today.slice(0,7));
-  const day=Array.from({length:31},(_,i)=>today.slice(0,8)+String(i+1).padStart(2,'0'))
-    .find(d=>d>=today&&new Date(d+'T12:00:00').getMonth()+1===Number(today.slice(5,7))&&!posts.some(p=>p.day===d));
-  if(!day){note('Choose an available date on the calendar to write a draft.');return}
-  edit(day,true);
+  await startMemberPost(today.slice(0,7),true);
+}
+async function startMemberPost(startMonth,writer=false){
+  let target=startMonth;
+  for(let i=0;i<12;i++,target=nextMonth(target)){
+    const {posts:existing}=await call('calendar',{month:target});
+    const day=firstAvailableDay(target,today,existing);
+    if(day){edit(day,writer,null);return}
+  }
+  note('Choose an available date on the calendar to write a draft.');
 }
 function openMemberSchedule(){
   openSchedule(memberPlan,false,async next=>{
@@ -215,9 +221,9 @@ async function calendar(target=month){
     note(next.paused?'Scheduler paused':'Schedule saved');
     calendar().catch(err=>note(err.message));
   }));
-  listen('create',()=>edit(month===today.slice(0,7)?today:month+'-01'));
+  listen('create',()=>startMemberPost(month));
   if($('setupEmail'))listen('setupEmail',()=>emailSetup());
-  for(const b of document.querySelectorAll('[data-day]'))b.onclick=()=>{if(!busy)edit(b.dataset.day)};
+  for(const b of document.querySelectorAll('[data-day]'))b.onclick=()=>{if(!busy)edit(b.dataset.day,false,posts.find(p=>p.day===b.dataset.day)||null)};
 }
 async function showMemberView(view,page=0){
   const request=++listRequest;
@@ -237,8 +243,8 @@ async function showMemberView(view,page=0){
     '<section class="paper member-list"><div class="member-list-head"><h2>Posts</h2><small>'+posts.length+' on this page</small></div>'+
     (rows||'<div class="empty">'+icon(memberViews[view][1])+'<strong>No posts here yet</strong><p>Create a draft to get started.</p></div>')+'</section>'+
     (page||result.more?'<div class="member-pages"><button id="older" '+(!page?'disabled':'')+'>Previous</button><small>Page '+(page+1)+'</small><button id="newer" '+(!result.more?'disabled':'')+'>Next</button></div>':'')+'</section>',view);
-  listen('create',()=>edit(today));
-  for(const b of app.querySelectorAll('[data-id]'))b.onclick=()=>{const p=posts.find(p=>p.id===b.dataset.id);if(p)edit(p.day)};
+  listen('create',()=>startMemberPost(today.slice(0,7)));
+  for(const b of app.querySelectorAll('[data-id]'))b.onclick=()=>{const p=posts.find(p=>p.id===b.dataset.id);if(p)edit(p.day,false,p)};
   if($('older')){listen('older',()=>showMemberView(view,page-1));listen('newer',()=>showMemberView(view,page+1))}
 }
 let practiceDrafts=[];
@@ -295,8 +301,7 @@ function emailSetup(){
     });
   });
 }
-function edit(day,writer=false){
-  const row=posts.find(p=>p.day===day);
+function edit(day,writer=false,row=null){
   if(row&&row.status!=='draft'){
     modal(status[row.status],'<p>'+pretty(day)+' · '+typeName(row.topic)+'</p><div class="copy">'+esc(row.body)+'</div>'+
       (row.status!=='published'?'<p>Check your LinkedIn profile before making another post.</p>':''));
@@ -349,7 +354,7 @@ function reviewPost(row){
     '<section class="preview"><div class="copy">'+esc(row.body)+'</div><canvas id="final"></canvas></section><footer>'+btn('back','Edit draft')+btn('publish','Publish now',Send,'primary')+'</footer>');
   const image=$('final');
   if(row.mode==='none')image.hidden=true;else drawVisual(image,row.body,row.topic,row.mode,user,readStory(row.visual_plan));
-  listen('back',()=>edit(row.day));
+  listen('back',()=>edit(row.day,false,row));
   listen('publish',async()=>{
     const visual=snapshot(image,row.mode);
     let message='Published on LinkedIn';
