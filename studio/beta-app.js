@@ -14,8 +14,13 @@ const pretty=(day,format={weekday:'short',day:'numeric',month:'short'})=>new Dat
 const dateKey=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 const today=dateKey(new Date()),initials=()=>esc(user.split(/\s+/).slice(0,2).map(v=>v.charAt(0)).join('').toUpperCase());
 let month=today.slice(0,7),user='',tag='',posts=[],defaultType='custom',busy=false,timer;
-const route=location.pathname, invite=new URLSearchParams(location.hash.slice(1)).get('invite')||'';
+const route=location.pathname, incoming=new URLSearchParams(location.hash.slice(1)).get('invite')||'';
 const message=new URLSearchParams(location.search).get('notice');
+const inviteKey='studio-pending-invitation';
+// Keep the invitation through refreshes and failed OAuth attempts in this tab.
+if(/^[a-f0-9]{64}$/.test(incoming))sessionStorage.setItem(inviteKey,incoming);
+if(message==='invite')sessionStorage.removeItem(inviteKey);
+const invite=/^[a-f0-9]{64}$/.test(incoming)?incoming:(sessionStorage.getItem(inviteKey)||'');
 history.replaceState(null,'',route);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 function note(text){
@@ -76,6 +81,7 @@ function invitations(){
 const status={draft:'Draft',published:'Published',unconfirmed:'Check LinkedIn',sending:'Sending'};
 async function calendar(target=month){
   const result=await call('calendar',{month:target});
+  sessionStorage.removeItem(inviteKey);
   if(tag&&tag!==result.tag){location.reload();return}
   const plan=result.plan||defaults(false);
   ({tag,posts,name:user,defaultType='custom'}=result);month=target;
