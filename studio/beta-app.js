@@ -186,7 +186,11 @@ async function directory(page=0){
     listen('older',()=>directory(page-1));listen('newer',()=>directory(page+1));
   }
 }
-if(route==='/beta/members')directory();
-else if(route==='/beta/invites')invitations();
+if(__OWNER_TOOLS__){
+  if(route==='/beta/members')directory();
+  else if(route==='/beta/invites')invitations();
+  // Clear sensitive content before a page can enter the browser's back/forward cache.
+  window.addEventListener('pagehide',()=>app.replaceChildren());
+}
 else if(route==='/beta/privacy')privacy();
 else calendar().catch(err=>err.status===401?login():note(err.message));

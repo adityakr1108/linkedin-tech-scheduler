@@ -161,6 +161,31 @@ test('sign-out deletes a token, deletion removes drafts and all sessions of that
   assert.equal(x.sql.prepare('SELECT count(*) AS n FROM beta_posts').get().n,1);
   assert.equal((await b.act('calendar',{month})).data.posts[0].body,'Preserve');
 });
+test('admin screens and scripts require a live owner session even on a direct visit',async t=>{
+  const x=setup(t),member=await x.login('visitor');
+  const raw='d'.repeat(64), cookie='__Host-studio='+raw;
+  const id=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))).toString('hex');
+  x.sql.prepare("INSERT INTO studio_auth(id,kind,expires) VALUES(?,'session',?)").run(id,Date.now()+60000);
+  x.env.ASSETS={fetch:()=>new Response('private script')};
+  const get=(path,session)=>worker.fetch(new Request(origin+'/beta/'+path,{headers:{cookie:session}}),x.env);
+  for(const session of ['',member.cookie]){
+    for(const path of ['members','invites']){
+      const response=await get(path,session);
+      assert.equal(response.status,303);
+      assert.equal(response.headers.get('Location'),origin+'/beta');
+      assert.equal(response.headers.get('Cache-Control'),'no-store');
+    }
+    assert.equal((await get('tools.js',session)).status,404);
+  }
+  assert.match(await (await get('',member.cookie)).text(),/src="\/beta.js"/);
+  for(const path of ['members','invites']){
+    assert.match(await (await get(path,cookie)).text(),/src="\/beta\/tools.js"/);
+  }
+  assert.equal(await (await get('tools.js',cookie)).text(),'private script');
+  x.sql.exec("UPDATE studio_auth SET expires=0 WHERE kind='session'");
+  assert.equal((await get('members',cookie)).status,303);
+  assert.equal((await get('tools.js',cookie)).status,404);
+});
 test('only the owner can list members, with minimal fields and no content or secrets',async t=>{
   const x=setup(t);
   const raw='c'.repeat(64), cookie='__Host-studio='+raw;

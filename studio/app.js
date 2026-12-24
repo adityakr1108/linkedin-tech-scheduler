@@ -104,9 +104,10 @@ function nav(k){
 }
 function render(){
   const calendar=route==='calendar';
-  app.innerHTML='<div class="shell"><aside class="sidebar">'+logo+'<div class="channel">'+li+'<span>LinkedIn<small>Personal profile</small></span></div><h4>Workspace</h4><nav>'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav><h4>Tools</h4><nav>'+button('generate','AI writer',Sparkles,'navitem')+nav('tests')+'</nav>'+
+  app.innerHTML='<div class="shell"><aside class="sidebar"><div class="sidebarLinks">'+logo+'<div class="channel">'+li+'<span>LinkedIn<small>Personal profile</small></span></div><h4>Workspace</h4><nav aria-label="Workspace">'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav><h4>Tools</h4><nav aria-label="Tools">'+button('generate','AI writer',Sparkles,'navitem')+nav('tests')+'</nav>'+
+    '<h4 id="adminLabel">Administration</h4><nav aria-labelledby="adminLabel">'+
     '<a class="navitem" href="/beta/members">'+icon(Users,17)+'Members</a>'+
-    '<a class="navitem" href="/beta/invites">'+icon(Mail,17)+'Beta invitations</a>'+
+    '<a class="navitem" href="/beta/invites">'+icon(Mail,17)+'Beta invitations</a></nav></div>'+
     '<div class="profile">'+avatar+'<span>Aditya Kumar<small>Owner</small></span>'+square('logout','Sign out',LogOut)+'</div></aside>'+
     '<button aria-label="Close navigation" class="shade" data-do="menu"></button><main class="main"><div class="crumb"><div class="mobileMenu">'+square('menu','Open navigation',Menu)+'</div><span>Studio</span>'+icon(ChevronRight,14)+'<strong>'+views[route][0]+'</strong><div class="tools">'+icon(Clock3,15)+' <span>India Standard Time</span> IST '+square('refresh','Refresh posts',RefreshCw)+'</div></div>'+
     '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?'Monday & Thursday at 9 AM IST · Pick any open date for an extra post.':({queue:'Review drafts before the 9:00 AM publishing window.',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Practice reviews expire after one hour and can never publish.'}[route]))+'</p></div>'+

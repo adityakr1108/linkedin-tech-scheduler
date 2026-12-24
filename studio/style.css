@@ -13,7 +13,26 @@ h1,h2,h3{letter-spacing:-.04em;line-height:1.2}h1{font-size:clamp(27px,2.4vw,38p
 .signin h2{font-size:32px}.signin p{margin:12px 0 30px;font-size:15px}.signin input{padding:14px}.signin .primary{font-size:14px;padding:15px;margin-top:16px}.error:not(:empty),#feedback{font-size:13px;color:#b33515}.error:not(:empty){margin-top:14px}.signin small{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:24px}.code{letter-spacing:.38em;font-size:20px;text-align:center}.mobileLogo,.mobileMenu,.shade{display:none}
 .shell{min-height:100dvh;display:grid;grid-template-columns:235px minmax(0,1fr)}.sidebar{position:sticky;top:0;height:100dvh;padding:25px 17px 17px;display:flex;flex-direction:column;background:#fff;border-right:1px solid var(--border);overflow:auto}.sidebar .logo{margin:0 11px 30px}
 .channel,.profile{display:flex;gap:11px;align-items:center;font-size:13px;font-weight:610}.channel{border-block:1px solid var(--border);padding:17px 10px}.linkedin{background:#0a66c2;display:inline-flex;border-radius:4px;justify-content:center;align-items:center;color:#fff;width:29px;height:29px;font:bold 24px/1 Arial;letter-spacing:-1px;padding-right:2px}.channel small,.profile small,.social small{display:block;font-size:12px;font-weight:430}.sidebar h4{font-size:10px;font-weight:600;letter-spacing:.12em;color:#85858b;text-transform:uppercase;padding:28px 12px 10px}.sidebar nav{display:grid;gap:4px}.navitem{justify-content:flex-start;height:42px;font-size:13px;color:#5e5f65;gap:12px;padding:0 13px;border-radius:9px}
-.navitem:hover{background:var(--canvas);color:var(--ink)}.navitem.active{background:#fff0eb;color:var(--hot);font-weight:620}.navitem em{margin-left:auto;font-style:normal;font-size:12px;background:#fae4da;color:var(--hot);padding:2px 7px;border-radius:5px}.sidebar nav:last-of-type{padding-bottom:26px}
+.sidebarLinks{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d8d7d4 transparent}
+.sidebar .profile{flex:none}
+.sidebar a.navitem{display:flex;align-items:center;text-decoration:none;line-height:1.25;font-weight:550;transition:background .15s,color .15s}
+.sidebar .navitem:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.navitem:hover{background:var(--canvas);color:var(--ink)}.navitem.active{background:#fff0eb;color:var(--hot);font-weight:620}.navitem em{margin-left:auto;font-style:normal;font-size:12px;background:#fae4da;color:var(--hot);padding:2px 7px;border-radius:5px}.sidebar nav:last-of-type{padding-bottom:16px}
+@media(max-height:850px){
+  .sidebar .logo{margin-bottom:16px}
+  .sidebar .channel{padding-block:12px}
+  .sidebar h4{padding-block:18px 6px}
+  .sidebar nav{gap:2px}
+  .sidebar .navitem{height:39px}
+  .sidebar .profile{padding-top:12px}
+}
+@media(max-height:700px){
+  .sidebar .logo{margin-bottom:10px}
+  .sidebar .channel{padding-block:8px}
+  .sidebar h4{padding-block:12px 5px}
+  .sidebar .navitem{height:35px}
+  .sidebar nav:last-of-type{padding-bottom:10px}
+}
 .profile{margin-top:auto;border-top:1px solid var(--border);padding:18px 0 0 7px;gap:9px}.avatar{object-fit:cover;border-radius:50%;width:36px;height:36px;background:#171717}.profile .square{margin-left:auto}
 .crumb{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--border);background:white;height:70px;padding:0 clamp(20px,3vw,55px)}
 .crumb strong{font-weight:550;color:var(--ink)}.tools{margin-left:auto;font-size:12px;gap:6px}.tools span{font-size:0}.tools span:before{content:'Asia/Kolkata  ·';font-size:12px}.tools .square{margin-left:12px;border:1px solid var(--border)}

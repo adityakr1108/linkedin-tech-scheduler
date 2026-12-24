@@ -182,8 +182,16 @@ export async function beta(req,env,url){
   if(req.method==='GET'&&path==='/beta/callback'){
     try{return await finish(req,env,url.searchParams)}catch{return redirect('failed')}
   }
-  if(req.method==='GET'&&['/beta','/beta/','/beta/invites','/beta/members','/beta/privacy'].includes(path)){
-    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · Private beta</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><script type="module" src="/beta.js"></script></head><body><main id="app">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
+  const adminPage=path==='/beta/invites'||path==='/beta/members';
+  if(req.method==='GET'&&(adminPage||path==='/beta/tools.js')){
+    if(!await owner(req,env)){
+      return adminPage?Response.redirect(root,303):error('Not found.',404);
+    }
+    if(!adminPage)return env.ASSETS.fetch(req);
+  }
+  if(req.method==='GET'&&(adminPage||['/beta','/beta/','/beta/privacy'].includes(path))){
+    const entry=adminPage?'/beta/tools.js':'/beta.js';
+    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · Private beta</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><script type="module" src="'+entry+'"></script></head><body><main id="app">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
   }
   if(req.method!=='POST'||req.headers.get('Origin')!==url.origin||req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
   const action=path.slice(6),size=action==='publish'?750000:24000;
