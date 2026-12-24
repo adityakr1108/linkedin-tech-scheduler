@@ -10,7 +10,8 @@ export function composeMarkup(row,day,user,initials,writer){
     '<label class="member-art">Attachment<select id="mode"><option value="auto">Auto · diagram or cover</option><option value="cover">Headline cover</option><option value="none">Text only</option></select></label>'+
     '<div class="member-editor-heading"><label for="body">Post text</label>'+button('toggleAI','AI writer',Sparkles,'member-quiet')+'</div>'+
     '<section id="memberAI" class="member-ai" '+(writer?'':'hidden')+'><div class="member-editor-heading"><label for="notes">Topic &amp; source notes</label>'+button('collapseAI','Collapse AI writer',ChevronUp,'member-square')+'</div>'+
-    '<textarea id="notes" rows="3" maxlength="2900"></textarea><small>AI cannot open links. Include the facts in your notes.</small>'+
+    '<label id="researchOption" class="member-research" hidden><input id="research" type="checkbox" checked><span>Research recent tech news<small>Search GitHub and Cloudflare announcements and attach the source.</small></span></label>'+
+    '<textarea id="notes" rows="3" maxlength="2900"></textarea><small id="notesHelp">Include the facts in your notes.</small>'+
     '<label>Your perspective (optional)<input id="perspective" maxlength="240" placeholder="A team lead writing to new managers"></label>'+
     '<div class="member-ai-actions"><select id="writingStyle" aria-label="Writing style">'+styles.map(([k,t])=>'<option value="'+k+'">'+t+'</option>').join('')+'</select>'+button('write','Generate draft',Sparkles,'member-dark')+'</div></section>'+
     '<section class="member-editor"><div class="member-edittools" role="group" aria-label="Formatting">'+button('format','Format post',WandSparkles,'member-quiet')+

@@ -302,6 +302,26 @@ test('post types and defaults follow each member and guide the AI without publis
   assert.match(output.data.body,/Source: https:\/\/example.org\/event/);
   assert.equal(x.sends.length,0);
 });
+test('member news research supplies first-party facts to AI and attaches the source',async t=>{
+  const x=setup(t),a=await x.login('one');
+  const url='https://github.blog/changelog/example/';
+  globalThis.fetch.mock.mockImplementation(async feed=>new Response(feed.includes('github')?
+    '<rss><item><title>Database release</title><link>'+url+'</link><pubDate>'+
+    new Date(Date.now()-60000).toUTCString()+'</pubDate><description>'+
+    'A database feature is now available. '.repeat(6)+'</description></item></rss>':'<rss/>'));
+  let calls=0;
+  x.env.AI={run:async(model,request)=>{
+    calls++;
+    assert.equal(model,'@cf/openai/gpt-oss-120b');
+    assert.match(request.messages[1].content,/Database release/);
+    return {response:'A database feature is now available.'};
+  }};
+  const result=await a.act('write',{topic:'news',notes:'',research:true});
+  assert.equal(result.status,200);
+  assert.equal(calls,1);
+  assert.match(result.data.body,/Source: https:\/\/github.blog\/changelog\/example\//);
+  assert.equal(x.sends.length,0);
+});
 test('expired session cleanup never publishes',async t=>{
   const x=setup(t),a=await x.login('one');
   await a.save('Keep this');

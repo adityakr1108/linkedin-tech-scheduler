@@ -309,18 +309,24 @@ function edit(day,writer=false){
   $('mode').value=row?.mode||'auto';
   $('kind').value=row?.topic||defaultType;
   function draw(){
-    $('notes').placeholder=typeHint($('kind').value);
+    const news=$('kind').value==='news';
+    $('researchOption').hidden=!news;
+    $('notes').placeholder=news&&$('research').checked?'Optional topic, e.g. Kubernetes or databases':'';
+    if(!news||!$('research').checked)$('notes').placeholder=typeHint($('kind').value);
+    $('notesHelp').textContent=news&&$('research').checked?'Leave blank for a recent announcement, or enter a topic.':'Include the facts in your notes. Links alone are not opened.';
     const value=$('body').value.trim(),mode=$('mode').value;
     $('copy').textContent=value||'Your preview will appear here.';
     const image=$('image');image.hidden=!value||mode==='none';
     if(!image.hidden)drawVisual(image,value,$('kind').value,mode,user);
   }
-  $('mode').onchange=draw;$('kind').onchange=draw;setupComposer(panel,draw);
+  $('mode').onchange=draw;$('kind').onchange=draw;$('research').onchange=draw;setupComposer(panel,draw);
   listen('write',async()=>{
     if($('body').value&&!confirm('Replace the editor text with a new draft?'))return;
     $('feedback').textContent='Writing…';
     const topic=$('kind').value,notes=$('notes').value,perspective=$('perspective').value,original=$('body').value;
-    const result=await call('write',{notes,perspective,topic,style:$('writingStyle').value});
+    const research=topic==='news'&&$('research').checked;
+    if(research)$('feedback').textContent='Finding a recent announcement and writing…';
+    const result=await call('write',{notes,perspective,topic,research,style:$('writingStyle').value});
     if(topic!==$('kind').value||notes!==$('notes').value||perspective!==$('perspective').value||original!==$('body').value){note('Your inputs changed. Generate a fresh draft.');return}
     $('body').value=result.body;$('body').dispatchEvent(new Event('input'));$('feedback').textContent='Check the facts and source before sharing.';
   });

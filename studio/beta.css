@@ -420,3 +420,8 @@ dialog.member-composer[open]{display:flex;flex-direction:column;width:min(96vw,1
 @media(max-height:480px){
   .member-auth{height:auto;min-height:100dvh}
 }
+
+.member-ai .member-research{display:flex;align-items:flex-start;gap:9px;margin:0 0 10px;padding:10px;border:1px solid #e7dcd3;border-radius:8px;background:#fff}
+.member-ai .member-research[hidden]{display:none}
+.member-ai .member-research input{width:16px;height:16px;margin:2px 0 0;accent-color:#ed542d;flex:none}
+.member-research small{font-weight:400;color:#62656b}

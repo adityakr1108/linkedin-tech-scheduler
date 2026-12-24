@@ -4,26 +4,7 @@ import {instructions,formatPost} from './post.js';
 import {allow} from './auth.js';
 const hour=3600000;
 
-async function news(now){
-  // Only fixed first-party feeds. Never follow a URL from a member's notes.
-  const items=[];
-  for(const feed of ['https://github.blog/changelog/feed/','https://blog.cloudflare.com/rss/']){
-    try{
-      const res=await fetch(feed,{redirect:'error',signal:AbortSignal.timeout(9000)});
-      if(!res.ok)continue;
-      const xml=(await res.text()).slice(0,1500000);
-      for(const [,entry] of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)){
-        const field=tag=>(entry.match(new RegExp('<'+tag+'[^>]*>([\\s\\S]*?)</'+tag+'>','i'))?.[1]||'')
-          .replace(/<!\[CDATA\[|\]\]>/g,'').replace(/<[^>]*>/g,' ').replaceAll('&amp;','&').replace(/\s+/g,' ').trim();
-        const url=field('link'),date=Date.parse(field('pubDate')),text=field('description');
-        if(!(date<=now&&date>=now-7*24*hour)||text.length<100||!url.startsWith(new URL(feed).origin+'/')||/[\s<>\\]/.test(url))continue;
-        items.push({url,date,notes:field('title')+'\n'+text.slice(0,1400)});
-      }
-    }catch{/* Another feed may have a current item. */}
-  }
-  return items.sort((a,b)=>b.date-a.date);
-}
-
+import {fetchNews as news} from './news.js';
 async function generate(env,row,day,rule,getNews){
   const db=env.DB,{member,revision}=row,plan=JSON.parse(row.plan);
   const history=await db.prepare('SELECT body FROM beta_posts WHERE member=? ORDER BY modified DESC LIMIT 60').bind(member).all();
