@@ -29,6 +29,11 @@ def result(data):
 
 
 class TestSources(TestCase):
+    def test_specialist_shorthand_needs_explanation(self):
+        self.assertIn("OCI", app.format_issue(POST + " An OCI registry.", ""))
+        self.assertIsNone(app.format_issue(POST + " Open Container Initiative (OCI) registry. #ETL", ""))
+        self.assertIsNone(app.format_issue(POST + " PID (process identifier) limits.", ""))
+
     def test_readable_draft_before_review(self):
         original = "A change.\n\n\n- Check retries\n* Measure errors\n\nWhat would you test? #APIs #Go"
         expected = "A change.\n\n• Check retries\n• Measure errors\n\nWhat would you test?\n\n#APIs #Go"

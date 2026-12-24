@@ -127,6 +127,14 @@ def format_issue(post, url, topic=None):
     points = re.findall(r"^• [^\n—]{1,32} — [^\n]{1,110}$", post, re.MULTILINE)
     if len(points) != 3:
         return "Use exactly three '• Label — Explanation.' lines with short standalone explanations"
+    # Catch unexplained initialisms that the language reviewer can overlook.
+    # Ignore hashtags, common platform names, and literal database commands.
+    shorthand = set(re.findall(r"(?<![#\w])([A-Z]{3,6})s?\b", post))
+    shorthand -= {"API", "SQL", "AWS", "URL", "HTTP", "HTTPS", "JSON", "SELECT", "UPDATE", "INSERT", "DELETE"}
+    unknown = [term for term in sorted(shorthand) if not re.search(
+        rf"\b[\w-]+\s+[\w-]+\s+\({term}s?\)|\b{term}s?\s+\([^)\n]{{8,}}\)", post)]
+    if unknown:
+        return "Replace this shorthand with plain language or define in parentheses: " + ", ".join(unknown)
     words = len(post.split())
     if not 90 <= words <= 220:
         return f"word count {words} outside 90–220"
@@ -197,7 +205,9 @@ Explain ONE new idea. Never recycle a lesson or news event in the recent titles.
 For a lesson, show the problem, the mechanism and one step a reader can try.
 Do not imply guaranteed outcomes when the evidence only says something can happen.
 Explain the mechanism in ordinary words before using technical terms. Spell out
-unfamiliar acronyms, or omit them. Define every named concept, including in captions. Use a specific example and a limitation
+unfamiliar acronyms in parentheses, or omit them entirely. Avoid shorthand
+in the headline and graphic. Define every named concept, including in captions.
+Use a specific example and a limitation
 supported by the evidence. Avoid defaulting to payment retries.
 Put a concrete engineering problem or the announcement in one opening line of at most
 16 words. Leave a blank line between sections. Explain the consequences in one or
