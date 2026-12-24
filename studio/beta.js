@@ -44,12 +44,12 @@ function redirect(status,session='',seconds=0){
 }
 async function start(req,env,data){
   if(!ready(env))return error('LinkedIn sign-in is awaiting configuration.',503);
-  if(data.consent!==true)return error('Please review the terms before connecting.');
+  if(data.consent!==true||data.notice!=='directory-v1')return error('Refresh the page and review the current terms before connecting.');
   if(!await allow(env.DB,'beta-login:'+(req.headers.get('CF-Connecting-IP')||'local'),600000,15))
     return error('Please try again in ten minutes.',429);
   const state=random(), browser=random(), invite=data.invite?await hash(String(data.invite)):null;
   await env.DB.prepare('INSERT INTO beta_oauth(id,invite,expires) VALUES(?,?,?)')
-    .bind(await hash(state+browser),invite,Date.now()+600000).run();
+    .bind(await hash('directory-v1:'+state+browser),invite,Date.now()+600000).run();
   const query=new URLSearchParams({response_type:'code',client_id:env.LINKEDIN_CLIENT_ID.trim(),
     redirect_uri:callback,state,scope:'openid profile w_member_social'});
   return json({url:'https://www.linkedin.com/oauth/v2/authorization?'+query},200,[cookie(loginCookie,browser,600)]);
@@ -59,7 +59,7 @@ async function finish(req,env,params){
   if(!browser||!/^[a-f0-9]{64}$/.test(state||'')||!ready(env))return redirect('expired');
   const db=env.DB;
   const flow=await db.prepare('DELETE FROM beta_oauth WHERE id=? AND expires>? RETURNING invite')
-    .bind(await hash(state+browser),Date.now()).first();
+    .bind(await hash('directory-v1:'+state+browser),Date.now()).first();
   if(!flow||!code||params.has('error'))return redirect('expired');
   const token=await fetch('https://www.linkedin.com/oauth/v2/accessToken',{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
@@ -77,7 +77,9 @@ async function finish(req,env,params){
   if(typeof member!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(member))return redirect('failed');
   const now=Date.now(),seconds=Math.min(12*3600,grant.expires_in-60),expires=now+seconds*1000;
   const raw=random(),id=await hash(raw);
-  const sealed=await seal(env,id,member,expires,{token:grant.access_token,name:String(name||'LinkedIn member').slice(0,90)});
+  const display=String(name||'LinkedIn member').slice(0,90);
+  const sealed=await seal(env,id,member,expires,{token:grant.access_token,name:display});
+  const directoryName=await seal(env,'directory-v1',member,now,display);
   // D1 batches are transactional. A new account can only be created from an unspent invitation.
   const old=read(req,sessionCookie);
   const [, , , ,saved]=await db.batch([
@@ -87,7 +89,9 @@ async function finish(req,env,params){
     db.prepare('DELETE FROM beta_invites WHERE id=? AND EXISTS(SELECT 1 FROM beta_members WHERE admission=beta_invites.id)').bind(flow.invite),
     db.prepare('UPDATE beta_members SET consent=? WHERE member=?').bind(now,member),
     db.prepare('INSERT INTO beta_sessions(id,member,sealed,expires) SELECT ?,member,?,? FROM beta_members WHERE member=? RETURNING id')
-      .bind(id,sealed,expires,member)
+      .bind(id,sealed,expires,member),
+    db.prepare('INSERT INTO beta_directory(member,display_name,last_seen) SELECT member,?,? FROM beta_members WHERE member=? ON CONFLICT(member) DO UPDATE SET display_name=excluded.display_name,last_seen=excluded.last_seen')
+      .bind(directoryName,now,member)
   ]);
   return saved.results.length?redirect('',raw,seconds):redirect('invite');
 }
@@ -143,12 +147,42 @@ async function memberAction(env,s,action,data){
   return error('Unknown action.',404);
 }
 
+async function directory(env,page=0){
+  if(!Number.isSafeInteger(page)||page<0||page>100000)return error('Invalid page.');
+  const db=env.DB,now=Date.now(),size=50;
+  const [totals,list]=await db.batch([
+    db.prepare(`SELECT COUNT(*) AS total,
+      (SELECT COUNT(*) FROM beta_invites WHERE expires>?) AS invitations,
+      (SELECT COUNT(DISTINCT member) FROM beta_sessions WHERE expires>?) AS signedIn
+      FROM beta_members`).bind(now,now),
+    db.prepare(`SELECT m.rowid AS number,m.member,m.joined,m.consent AS lastLogin,
+      d.display_name,d.last_seen AS lastSeen,
+      EXISTS(SELECT 1 FROM beta_sessions s WHERE s.member=m.member AND s.expires>?) AS signedIn,
+      (SELECT COUNT(*) FROM beta_posts p WHERE p.member=m.member AND p.status='published') AS published
+      FROM beta_members m LEFT JOIN beta_directory d ON d.member=m.member
+      ORDER BY m.joined DESC,m.rowid DESC LIMIT ? OFFSET ?`).bind(now,size,page*size)
+  ]);
+  const members=await Promise.all(list.results.map(async row=>{
+    let name='Name unavailable';
+    if(row.display_name){
+      try{
+        const [iv,cipher]=row.display_name.split('.');
+        const decoded=await crypto.subtle.decrypt(context('directory-v1',row.member,row.lastLogin,bytes(iv)),await key(env),bytes(cipher));
+        name=JSON.parse(new TextDecoder().decode(decoded));
+      }catch{/* A subsequent login refreshes the name after key rotation. */}
+    }
+    return {name,number:row.number,joined:row.joined,lastLogin:row.lastLogin,lastSeen:row.lastSeen,
+      signedIn:Boolean(row.signedIn),published:row.published};
+  }));
+  return json({...totals.results[0],members,page,size});
+}
+
 export async function beta(req,env,url){
   const path=url.pathname;
   if(req.method==='GET'&&path==='/beta/callback'){
     try{return await finish(req,env,url.searchParams)}catch{return redirect('failed')}
   }
-  if(req.method==='GET'&&['/beta','/beta/','/beta/invites','/beta/privacy'].includes(path)){
+  if(req.method==='GET'&&['/beta','/beta/','/beta/invites','/beta/members','/beta/privacy'].includes(path)){
     return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · Private beta</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><script type="module" src="/beta.js"></script></head><body><main id="app">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
   }
   if(req.method!=='POST'||req.headers.get('Origin')!==url.origin||req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
@@ -156,8 +190,9 @@ export async function beta(req,env,url){
   if(Number(req.headers.get('Content-Length'))>size)return error('Request too large.',413);
   const data=await req.json().catch(()=>null);
   if(!data||typeof data!=='object'||Array.isArray(data))return error('Invalid request.');
-  if(action==='invite'){
+  if(action==='invite'||action==='members'){
     if(!await owner(req,env))return error('Sign in to the owner workspace first.',401);
+    if(action==='members')return directory(env,data.page);
     if(!ready(env))return error('Set up LinkedIn credentials before inviting members.',503);
     if(!await allow(env.DB,'beta-invite',hour,20))return error('Invitation limit reached.',429);
     const code=random();
@@ -166,5 +201,14 @@ export async function beta(req,env,url){
   }
   if(action==='start')return start(req,env,data);
   const s=await session(req,env);
-  return s?memberAction(env,s,action,data):error('Sign in to continue.',401);
+  if(!s)return error('Sign in to continue.',401);
+  const result=await memberAction(env,s,action,data);
+  if(result.ok&&action!=='disconnect'){
+    const now=Date.now();
+    try{
+      await env.DB.prepare('UPDATE beta_directory SET last_seen=? WHERE member=? AND last_seen<?')
+        .bind(now,s.member,now-60000).run();
+    }catch{/* An activity timestamp must never change the result of a publishing request. */}
+  }
+  return result;
 }

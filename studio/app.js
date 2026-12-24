@@ -1,4 +1,5 @@
 import {drawVisual,snapshot} from './visual.js';
+import {Users} from 'lucide';
 import { formatPost, styles } from './post.js';
 import {Image as ImageIcon, CalendarDays, ChevronUp, ListOrdered, Hash, Undo2, Monitor, Smartphone, ThumbsUp, MessageSquare, Repeat2, Send, CheckCheck, Clock3, X, ChevronLeft, ChevronRight, Plus, ArrowRight, ArrowLeft, Sparkles, WandSparkles, FileText, LogOut, RefreshCw, Mail, LockKeyhole, Check, Globe2, Search, BookOpen, Newspaper, PenLine, ClipboardCheck, CalendarClock, ShieldCheck, Copy, Ellipsis, Menu, Archive, List, FlaskConical} from 'lucide';
 
@@ -104,6 +105,7 @@ function nav(k){
 function render(){
   const calendar=route==='calendar';
   app.innerHTML='<div class="shell"><aside class="sidebar">'+logo+'<div class="channel">'+li+'<span>LinkedIn<small>Personal profile</small></span></div><h4>Workspace</h4><nav>'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav><h4>Tools</h4><nav>'+button('generate','AI writer',Sparkles,'navitem')+nav('tests')+'</nav>'+
+    '<a class="navitem" href="/beta/members">'+icon(Users,17)+'Members</a>'+
     '<a class="navitem" href="/beta/invites">'+icon(Mail,17)+'Beta invitations</a>'+
     '<div class="profile">'+avatar+'<span>Aditya Kumar<small>Owner</small></span>'+square('logout','Sign out',LogOut)+'</div></aside>'+
     '<button aria-label="Close navigation" class="shade" data-do="menu"></button><main class="main"><div class="crumb"><div class="mobileMenu">'+square('menu','Open navigation',Menu)+'</div><span>Studio</span>'+icon(ChevronRight,14)+'<strong>'+views[route][0]+'</strong><div class="tools">'+icon(Clock3,15)+' <span>India Standard Time</span> IST '+square('refresh','Refresh posts',RefreshCw)+'</div></div>'+

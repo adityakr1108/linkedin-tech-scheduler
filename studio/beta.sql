@@ -13,6 +13,11 @@ CREATE TABLE IF NOT EXISTS beta_sessions (
   sealed TEXT NOT NULL, expires INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS beta_sessions_member ON beta_sessions(member);
+-- The directory never needs the encrypted OAuth session payload.
+CREATE TABLE IF NOT EXISTS beta_directory (
+  member TEXT PRIMARY KEY REFERENCES beta_members(member) ON DELETE CASCADE,
+  display_name TEXT NOT NULL, last_seen INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS beta_posts (
   id TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES beta_members(member) ON DELETE CASCADE,
   day TEXT NOT NULL, body TEXT NOT NULL, mode TEXT NOT NULL,

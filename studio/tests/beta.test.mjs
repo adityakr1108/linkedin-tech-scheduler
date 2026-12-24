@@ -56,7 +56,7 @@ function setup(t){
     sql.prepare('INSERT INTO beta_invites VALUES(?,?)').run(digest,Date.now()+300000);
   }
   async function begin(member,invite){
-    const start=await call('start',{invite,consent:true});
+    const start=await call('start',{invite,consent:true,notice:'directory-v1'});
     const url=new URL(start.data.url);
     assert.equal(url.searchParams.get('scope'),'openid profile w_member_social');
     assert.equal(url.searchParams.get('redirect_uri'),origin+'/beta/callback');
@@ -160,4 +160,33 @@ test('sign-out deletes a token, deletion removes drafts and all sessions of that
   assert.equal((await again.act('calendar',{month})).status,401);
   assert.equal(x.sql.prepare('SELECT count(*) AS n FROM beta_posts').get().n,1);
   assert.equal((await b.act('calendar',{month})).data.posts[0].body,'Preserve');
+});
+test('only the owner can list members, with minimal fields and no content or secrets',async t=>{
+  const x=setup(t);
+  const raw='c'.repeat(64), cookie='__Host-studio='+raw;
+  const id=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))).toString('hex');
+  x.sql.prepare("INSERT INTO studio_auth(id,kind,expires) VALUES(?,'session',?)").run(id,Date.now()+60000);
+  const view=async()=>(await x.call('members',{},cookie)).data;
+  assert.equal((await x.call('members',{})).status,401);
+  assert.equal((await view()).total,0);
+  assert.equal((await x.call('start',{consent:true})).status,400);
+  const a=await x.login('one'),b=await x.login('two','b'.repeat(64));
+  assert.equal((await a.act('members')).status,401);
+  await x.issue('d'.repeat(64));
+  const {row}=(await a.save('Private content')).data;
+  await a.act('publish',{...row,confirm:true,visual:'none'});
+  await b.act('logout');
+  const data=await view();
+  assert.deepEqual([data.total,data.signedIn,data.invitations],[2,1,1]);
+  const account=data.members.find(m=>m.name==='Member one');
+  assert.equal(account.signedIn,true);
+  assert.equal(account.published,1);
+  assert.deepEqual(Object.keys(account).sort(),['joined','lastLogin','lastSeen','name','number','published','signedIn']);
+  assert.doesNotMatch(JSON.stringify(data),/Private content|access-one|sealed|admission/);
+  assert.doesNotMatch(x.sql.prepare('SELECT display_name FROM beta_directory').get().display_name,/Member/);
+  await a.act('disconnect',{confirm:true});
+  assert.equal((await view()).total,1);
+  assert.equal(x.sql.prepare('SELECT COUNT(*) AS n FROM beta_directory').get().n,1);
+  x.sql.exec("DELETE FROM studio_auth WHERE kind='session'");
+  assert.equal((await x.call('members',{},cookie)).status,401);
 });
