@@ -1,12 +1,36 @@
 import {readStory} from './story.js';
 import {typeName} from './post-types.js';
 
-function shorten(text,max){
-  const s=text.replace(/\s+/g,' ').trim();
-  if(s.length<=max)return s;
-  return s.slice(0,max-1).replace(/\s+\S*$/,'')+'…';
+function routineStory(copy){
+  if(!/\b(interview|interviews)\b/i.test(copy))return null;
+  const rules=[
+    [/feedback|reflect|debrief/i,'Feedback review'],
+    [/mock.*design|design.*mock/i,'Design mock'],
+    [/coding.*mock|mock.*coding/i,'Coding mock'],
+    [/coding|algorithm|leetcode|hackerrank/i,'Coding practice'],
+    [/backend.*project|build.*project/i,'Backend project'],
+    [/system design|design study/i,'System design'],
+    [/behavio[u]?ral|star method/i,'Behavioral prep'],
+    [/mock interview/i,'Mock interview']
+  ];
+  const duration=/(?:\b(?:one|two|three|four|five|six|seven|\d+)\s*)?(?:\d+(?:\.\d+)?\s*[-‑– ]\s*)?(?:minutes?|mins?|hours?|hrs?|days?|evenings?|sessions?)(?:\s+(?:a|per|each)\s+(?:week|day|evening))?/gi;
+  const steps=[];
+  for(const sentence of copy.split(/\n+|(?<=[.!?])\s+/)){
+    const rule=rules.find(([pattern])=>pattern.test(sentence));
+    const times=[...sentence.matchAll(duration)].map(m=>m[0].trim());
+    if(!rule||!times.length||steps.some(s=>s.label===rule[1]))continue;
+    const timing=times.slice(0,2).map(t=>t.replace(/(\d+)[-‑–]minutes?\b/i,'$1 min')
+      .replace(/(\d+)[-‑–]hours?\b/i,'$1 hr')).join(' · ');
+    const concepts=[...sentence.matchAll(/\b(algorithms?|data structures?|patterns?|architecture|scalability|consistency|trade-offs?|leadership|conflict|impact)\b/gi)]
+      .map(m=>m[0]).filter((v,i,a)=>a.findIndex(x=>x.toLowerCase()===v.toLowerCase())===i);
+    const expanded=timing+(concepts.length?' · '+concepts[0]:'');
+    const detail=expanded.length<=45?expanded:timing;
+    if(detail.length<=45)steps.push({label:rule[1],detail});
+    if(steps.length===4)break;
+  }
+  return steps.length>=2?{kind:'schedule',title:'Interview prep routine',steps}:null;
 }
-// Existing and manually written drafts have no generated visual plan.
+// Older drafts use only concise, identifiable concepts from their own text.
 export function fallbackStory(text,topic){
   const copy=text.replace(/^Source:.*$/gim,'').replace(/https?:\/\/\S+/gi,'').trim();
   if(/\b(redis|cache|caching)\b/i.test(copy)&&/\b(ttl|expir\w*|time.to.live)\b/i.test(copy)){
@@ -15,16 +39,14 @@ export function fallbackStory(text,topic){
       {label:'Short expiry',detail:'Fresher values, with more frequent database reads.'}
     ]};
   }
-  const bullets=[...copy.matchAll(/^(?:[•→]|\d+[.)])\s+(.+)$/gmu)].map(m=>m[1]);
-  const paragraphs=copy.split(/\n+/).map(s=>s.trim()).filter(s=>s&&!/^#|^Imagine this\.$/.test(s));
-  const parts=(bullets.length>=2?bullets:paragraphs).slice(0,3);
-  const title=shorten(paragraphs[0]||typeName(topic),55);
-  if(parts.length<2)return null;
-  return {kind:'flow',title,steps:parts.map((part,i)=>{
-    const split=part.split(/\s+—\s+/);
-    return {label:split.length>1?shorten(split[0],24):['Context','Mechanism','Impact'][i],
-      detail:shorten(split.length>1?split.slice(1).join(' — '):part,72)};
-  })};
+  const routine=routineStory(copy);
+  if(routine)return routine;
+  const steps=[...copy.matchAll(/^(?:[•→]|\d+[.)])\s+([^\n]+?)\s+—\s+([^\n]+)$/gmu)]
+    .map(m=>({label:m[1].trim(),detail:m[2].trim()}))
+    .filter(s=>s.label.length<=20&&s.detail.length<=55&&!/[\u2026]/.test(s.detail)).slice(0,3);
+  if(steps.length<2)return null;
+  const title=steps.slice(0,2).map(s=>s.label).join(' vs. ');
+  return {kind:'flow',title:title.length<=42?title:typeName(topic),steps};
 }
 
 export function drawStory(canvas,story,topic,author){
@@ -42,16 +64,25 @@ export function drawStory(canvas,story,topic,author){
   const text=(s,x,y,size,color,weight=600,align='left')=>{
     c.font=weight+' '+size+'px Arial, sans-serif';c.fillStyle=color;c.textAlign=align;c.fillText(s,x,y);
   };
-  const wrap=(s,x,y,w,size,color,weight=500,max=3)=>{
-    c.font=weight+' '+size+'px Arial, sans-serif';
-    const rows=[''];
-    for(const word of s.split(/\s+/)){
-      const next=(rows.at(-1)+' '+word).trim();
-      if(rows.at(-1)&&c.measureText(next).width>w)rows.push(word);
-      else rows[rows.length-1]=next;
+  const wrap=(s,x,y,w,size,color,weight=500,max=3,height=Infinity)=>{
+    const top=y-size;
+    let rows,actual=size;
+    const measure=()=>{
+      c.font=weight+' '+actual+'px Arial, sans-serif';
+      const result=[''];
+      for(const word of s.trim().split(/\s+/)){
+        const next=(result.at(-1)+' '+word).trim();
+        if(result.at(-1)&&c.measureText(next).width>w)result.push(word);
+        else result[result.length-1]=next;
+      }
+      return result;
+    };
+    rows=measure();
+    while((rows.length>max||rows.some(r=>c.measureText(r).width>w)||
+      actual+(rows.length-1)*actual*1.18>height)&&actual>10){
+      actual--;rows=measure();
     }
-    if(rows.length>max){rows.length=max;rows[max-1]=shorten(rows[max-1],Math.max(5,rows[max-1].length-2))}
-    rows.forEach((r,i)=>text(r,x,y+i*size*1.22,size,color,weight));
+    rows.forEach((r,i)=>text(r,x,top+actual+i*actual*1.18,actual,color,weight));
     return rows.length;
   };
   c.lineCap='round';c.lineJoin='round';box(0,0,1200,760,0,bg);
@@ -59,9 +90,13 @@ export function drawStory(canvas,story,topic,author){
   box(60,43,38,38,11,accent);
   stroke([[70,62],[79,53],[88,62],[79,71],[70,62]],bg,3);
   text(topic==='news'?'TECH NEWS':'STUDIO NOTES',113,71,22,accent,700);
-  text((author||'Aditya Kumar').toUpperCase(),1138,71,21,white,700,'right');
+  const name=(author||'Aditya Kumar').toUpperCase();
+  let nameSize=21;
+  c.font='700 '+nameSize+'px Arial, sans-serif';
+  while(c.measureText(name).width>490&&nameSize>10){nameSize--;c.font='700 '+nameSize+'px Arial, sans-serif'}
+  text(name,1138,71,nameSize,white,700,'right');
   stroke([[60,105],[1140,105]],line,2);
-  wrap(story.title,60,174,1080,49,white,700,2);
+  wrap(story.title,60,174,1080,49,white,700,2,112);
   if(story.kind==='schedule'){
     const count=story.steps.length;
     for(let i=0;i<count;i++){
@@ -87,8 +122,8 @@ export function drawStory(canvas,story,topic,author){
         path([[30,34],[52,34],[52,50],[30,50],[30,34]]);path([[30,40],[52,40]]);
       }
       text('0'+(i+1),x+w-20,y+43,20,accent,700,'right');
-      wrap(story.steps[i].label,x+78,y+48,w-145,28,white,700,1);
-      wrap(story.steps[i].detail,x+22,y+99,w-44,23,muted,500,count===2?5:2);
+      wrap(story.steps[i].label,x+78,y+48,w-145,28,white,700,1,38);
+      wrap(story.steps[i].detail,x+22,y+99,w-44,23,muted,500,count===2?5:2,count===2?175:61);
     }
     stroke([[60,667],[1140,667]],line,2);
     text('Studio',60,716,25,white,700);
@@ -99,16 +134,34 @@ export function drawStory(canvas,story,topic,author){
   const n=story.steps.length, gap=story.kind==='comparison'?24:48;
   const w=(1080-gap*(n-1))/n, y=310, h=315;
   const glyph=(label,x,cy,index)=>{
-    // Small diagrams use familiar symbols and the step's own language.
+    // Draw a symbol for the named component when its meaning is clear.
     const clock=/time|expir|ttl|fresh|long|short|delay|wait/i.test(label);
     const db=/data|store|database|cache|redis|read|write|persist/i.test(label);
+    const path=points=>stroke(points.map(([a,b])=>[x+a,cy+b]),accent,3);
+    const frame=(a,b,w,h,r=5)=>box(x+a,cy+b,w,h,r,'#273542',accent);
     if(clock){
       c.beginPath();c.arc(x,cy,28,0,Math.PI*2);c.strokeStyle=accent;c.lineWidth=4;c.stroke();
       stroke([[x,cy-17],[x,cy],[x+14,cy+9]],accent);
     }else if(db){
       for(let i=0;i<3;i++)box(x-28,cy-25+i*18,56,13,5,i===0?accent:'#273542',accent);
+    }else if(/client|browser|user|request|app/i.test(label)){
+      frame(-28,-21,56,38);
+      path([[-14,25],[14,25]]);path([[0,17],[0,25]]);
+      path([[-21,-13],[21,-13]]);
+    }else if(/server|service|pod|worker|api/i.test(label)){
+      for(const dy of [-25,-6,13]){
+        frame(-26,dy,52,14,4);
+        box(x-19,cy+dy+4,6,6,3,accent);
+        path([[0,dy+7],[18,dy+7]]);
+      }
+    }else if(/queue|broker|message|event|outbox/i.test(label)){
+      for(let i=0;i<3;i++)frame(-27+i*19,-16,14,32,4);
+      path([[-26,23],[25,23],[17,16]]);
+    }else if(/code|model|generate|process|transform|algorithm/i.test(label)){
+      path([[-11,-17],[-26,0],[-11,17]]);path([[11,-17],[26,0],[11,17]]);
+      path([[6,-23],[-6,23]]);
     }else{
-      for(let i=0;i<3;i++)box(x-27+i*19,cy-20+i*7,14,40-i*7,4,i===index%3?accent:'#405161');
+      text(String(index+1).padStart(2,'0'),x,cy+8,23,accent,700,'center');
     }
   };
   for(let i=0;i<n;i++){
@@ -129,9 +182,9 @@ export function drawStory(canvas,story,topic,author){
       glyph(step.label,x+55,y+55,i);
     }
     if(!expiry)text('0'+(i+1),x+w-24,y+49,19,accent,700,'right');
-    wrap(step.label,x+24,y+133,w-48,31,white,700,2);
+    wrap(step.label,x+24,y+133,w-48,31,white,700,2,62);
     stroke([[x+24,y+176],[x+w-24,y+176]],line,2);
-    wrap(step.detail,x+24,y+211,w-48,23,muted,500,4);
+    wrap(step.detail,x+24,y+211,w-48,23,muted,500,4,105);
     if(i<n-1&&story.kind!=='comparison'){
       const mid=x+w+gap/2;
       stroke([[mid-14,y+152],[mid+12,y+152],[mid+4,y+144]],accent,3);
@@ -142,4 +195,11 @@ export function drawStory(canvas,story,topic,author){
   text(story.kind==='comparison'?'SIDE BY SIDE':story.kind==='cause'?'CAUSE & EFFECT':'HOW IT WORKS',1140,716,20,muted,700,'right');
   canvas.setAttribute('aria-label',[story.title,...story.steps.map(s=>s.label+': '+s.detail)].join('. '));
 }
-export function storyFor(text,topic,plan){return readStory(plan)||fallbackStory(text,topic)}
+export function storyFor(text,topic,plan){
+  const story=readStory(plan);
+  // Prefer a routine extracted from the post over a generic legacy flow.
+  if(story&&story.steps.every(s=>/^(context|mechanism|impact)$/i.test(s.label))){
+    return fallbackStory(text,topic)||null;
+  }
+  return story||fallbackStory(text,topic);
+}

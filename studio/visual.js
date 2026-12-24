@@ -37,7 +37,10 @@ const patterns=[
 
 export function describe(text,topic,mode){
   const copy=text.replace(/https?:\/\/\S+/gi,'').trim();
-  const headline=copy.split('\n').find(line=>line.trim()&&!/^Source:/i.test(line))?.trim()||typeName(topic);
+  const opening=copy.split('\n').find(line=>line.trim()&&!/^Source:/i.test(line))?.trim()||typeName(topic);
+  const sentence=opening.match(/^.*?[.!?](?:\s|$)/)?.[0]?.trim()||opening;
+  const clause=sentence.split(/[,;:]/)[0].trim();
+  const headline=sentence.length<=160?sentence:clause.length<=100?clause:typeName(topic);
   const flow=mode==='auto'&&['knowledge','howto'].includes(topic)&&patterns.find(([pattern])=>pattern.test(copy));
   return {headline:headline.replace(/^Imagine this\.$/i,copy.split('\n').filter(Boolean)[1]||headline),
     title:flow?flow[1]:topic==='custom'?'Perspective':typeName(topic),nodes:flow?flow.slice(2):[]};
@@ -83,7 +86,7 @@ export function drawVisual(canvas,text,topic,mode='auto',author=null,plan=null){
   path([[64,117],[1136,117]],'#343941',2);
   const maxWidth=explain||nodes.length?1072:725, maxLines=explain?2:nodes.length?3:5;
   let size=explain?60:nodes.length?68:71,lines;
-  for(;size>=40;size-=2){
+  for(;size>=18;size-=2){
     font(size);
     lines=[''];
     for(const word of headline.split(/\s+/)){
@@ -91,9 +94,8 @@ export function drawVisual(canvas,text,topic,mode='auto',author=null,plan=null){
       if(old&&c.measureText(next).width>maxWidth)lines.push(word);
       else lines[lines.length-1]=next;
     }
-    if(lines.length<=maxLines)break;
+    if(lines.length<=maxLines&&lines.every(line=>c.measureText(line).width<=maxWidth))break;
   }
-  if(lines.length>maxLines){lines.length=maxLines;lines[maxLines-1]+='…'}
   lines.forEach((line,i)=>label(line,64,(explain?226:nodes.length?271:399)+(i-(lines.length-1)/2)*size*1.1+size*.32,size,white,'left',700,maxWidth));
   if(explain){
     const wrap=(str,x,y,width,initial,color,weight)=>{

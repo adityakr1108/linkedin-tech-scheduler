@@ -437,8 +437,10 @@ test('general writing accepts a short topic and uses the selected post type',asy
   const x=setup(t),a=await x.login('one');
   let prompt,material;
   x.env.AI={run:async(_model,request)=>{
-    prompt=request.messages[0].content;
-    material=JSON.parse(request.messages[1].content);
+    if(!prompt){
+      prompt=request.messages[0].content;
+      material=JSON.parse(request.messages[1].content);
+    }
     return {response:JSON.stringify({body:'Practice explaining design trade-offs aloud.',visual:null})};
   }};
   const result=await a.act('write',{topic:'career',notes:'Big tech interviews'});
