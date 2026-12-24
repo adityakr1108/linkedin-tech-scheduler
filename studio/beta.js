@@ -67,16 +67,25 @@ async function finish(req,env,params){
     method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
     body:new URLSearchParams({grant_type:'authorization_code',code,redirect_uri:callback,
       client_id:env.LINKEDIN_CLIENT_ID.trim(),client_secret:env.LINKEDIN_CLIENT_SECRET.trim()})});
-  if(!token.ok)return redirect('failed');
+  if(!token.ok){
+    console.warn('beta_oauth_token_rejected',token.status);
+    return redirect('token');
+  }
   const grant=await token.json();
   if(!grant.access_token||!Number.isInteger(grant.expires_in)||grant.expires_in<90||
-    (grant.scope&&!grant.scope.split(/[ ,]+/).includes('w_member_social')))return redirect('failed');
+    (grant.scope&&!grant.scope.split(/[ ,]+/).includes('w_member_social'))){
+    console.warn('beta_oauth_grant_invalid');
+    return redirect('permissions');
+  }
   // Use only the identity returned for this access token. Never trust a browser-supplied member ID.
   const info=await fetch('https://api.linkedin.com/v2/userinfo',{redirect:'error',signal:AbortSignal.timeout(12000),
     headers:{Authorization:'Bearer '+grant.access_token}});
-  if(!info.ok)return redirect('failed');
+  if(!info.ok){
+    console.warn('beta_oauth_identity_rejected',info.status);
+    return redirect('identity');
+  }
   const {sub:member,name}=await info.json();
-  if(typeof member!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(member))return redirect('failed');
+  if(typeof member!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(member))return redirect('identity');
   const now=Date.now(),seconds=Math.min(12*3600,grant.expires_in-60),expires=now+seconds*1000;
   const raw=random(),id=await hash(raw);
   const display=String(name||'LinkedIn member').slice(0,90);
@@ -97,6 +106,7 @@ async function finish(req,env,params){
   ]);
   if(saved.results.length)return redirect('',raw,seconds);
   const blocked=await db.prepare('SELECT 1 FROM beta_members WHERE member=? AND revoked_at IS NOT NULL').bind(member).first();
+  console.warn(blocked?'beta_oauth_revoked':'beta_oauth_invitation_missing_or_expired');
   return redirect(blocked?'revoked':'invite');
 }
 const fields='id,day,body,mode,topic,version,status,modified';
@@ -218,7 +228,10 @@ async function directory(env,page=0){
 export async function beta(req,env,url){
   const path=url.pathname;
   if(req.method==='GET'&&path==='/beta/callback'){
-    try{return await finish(req,env,url.searchParams)}catch{return redirect('failed')}
+    try{return await finish(req,env,url.searchParams)}catch{
+      console.warn('beta_oauth_callback_exception');
+      return redirect('failed');
+    }
   }
   const adminPage=path==='/beta/invites'||path==='/beta/members';
   if(req.method==='GET'&&(adminPage||path==='/beta/tools.js')){
