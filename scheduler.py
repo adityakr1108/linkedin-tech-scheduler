@@ -295,6 +295,11 @@ def send_for_review(now, test_topic=None):
         raise RuntimeError("Live drafts require the 08:00 schedule.")
     topic = test_topic or slot(local.replace(hour=9, minute=0))[1]
     member = author()
+    if not test:
+        reminder = cloud("remind", member=member, day=local.date().isoformat(), topic=topic)
+        if reminder["reserved"]:
+            summary("Studio slot", "Review reminder sent." if reminder["sent"] else "Slot already handled.")
+            return
     history = cloud("history", member=member)["history"]
     source, text = reviewed_draft(topic, candidates(topic, now, history), history)
     response = cloud("submit", day=local.date().isoformat(), member=member,

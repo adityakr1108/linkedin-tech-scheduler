@@ -97,10 +97,17 @@ class TestPublishing(TestCase):
         self.api.assert_not_called()
 
     def test_live_prepare(self):
-        self.api.side_effect = [{"sub": "member123"}, {"history":[]}, {"sent":True}]
+        self.api.side_effect = [{"sub": "member123"}, {"reserved":False}, {"history":[]}, {"sent":True}]
         with patch.dict(os.environ, SCHEDULE="30 2 * * 1,4"), patch("scheduler.reviewed_draft",return_value=(OPTIONS[0],POST)):
             app.send_for_review(MON.replace(hour=2))
         self.assertFalse(self.api.call_args_list[-1].args[2]["test"])
+
+    def test_prepared_studio_slot_skips_generation(self):
+        self.api.side_effect = [{"sub":"member123"}, {"reserved":True,"sent":True}]
+        with patch.dict(os.environ, SCHEDULE="30 2 * * 1,4"):
+            app.send_for_review(MON.replace(hour=2))
+        self.assertEqual(self.api.call_count,2)
+        self.assertEqual(self.api.call_args_list[1].args[2]["action"],"remind")
 
     def test_dispatch_is_test_only(self):
         self.api.side_effect = [{"sub": "member123"}, {"history":[]}, {"sent":True}]

@@ -1,0 +1,22 @@
+name = "aditya-content-studio"
+main = "worker.js"
+compatibility_date = "2026-07-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "studio.adityakr1108.tech", custom_domain = true }]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "linkedin-reviews"
+database_id = "a09ca200-9bbe-4e69-80c7-4a38d5ccf4ef"
+
+[ai]
+binding = "AI"
+
+[[send_email]]
+name = "MAIL"

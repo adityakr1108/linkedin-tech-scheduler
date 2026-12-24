@@ -1,0 +1,88 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import worker from '../worker.js';
+
+function setup(t){
+  const sql=new DatabaseSync(':memory:');
+  t.after(()=>sql.close());
+  sql.exec(readFileSync('schema.sql','utf8'));
+  sql.exec("CREATE TABLE reviews (id TEXT PRIMARY KEY,day TEXT,topic TEXT,member TEXT,test INTEGER,token_hash TEXT,deadline INTEGER,source TEXT,body TEXT,version INTEGER DEFAULT 1,state TEXT DEFAULT 'pending');");
+  let now=Date.parse('2026-12-27T15:00:00+05:30'),code='';
+  t.mock.method(Date,'now',()=>now);
+  function prepare(q){
+    const stmt=sql.prepare(q);
+    function bind(...args){return {first:()=>stmt.get(...args),all:()=>({results:stmt.all(...args)}),run:()=>stmt.run(...args),batch(){
+      if(stmt.columns().length)return {results:stmt.all(...args)};
+      return {meta:stmt.run(...args)};
+    }}}
+    return {...bind(),bind};
+  }
+  const env={DB:{prepare,batch:stmts=>stmts.map(s=>s.batch())},STUDIO_MEMBER:'owner',STUDIO_OWNER:'private@example.org',
+    MAIL:{async send(msg){assert.equal(msg.to,env.STUDIO_OWNER);code=msg.text.match(/\b\d{8}\b/)[0]}},
+    AI:{run:async()=>({response:'Generated draft for review'})}};
+  const origin='https://studio.adityakr1108.tech';
+  async function call(action,data,cookie='',from=origin){
+    const req=new Request(origin+'/api/'+action,{method:data?'POST':'GET',headers:{Origin:from,Cookie:cookie,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
+    const response=await worker.fetch(req,env);
+    const cookies=response.headers.getSetCookie();
+    return {code:response.status,cookie:cookies[0]?.split(';')[0],cookies,data:await response.json()};
+  }
+  const request=async()=> (await call('request',{email:env.STUDIO_OWNER})).cookie;
+  const signIn=async()=>{const token=await request();return call('verify',{code},token)};
+  return {call,request,signIn,code:()=>code,sql,advance:n=>{now+=n}};
+}
+test('authenticates only the owner and only in the requesting browser',async t=>{
+  const x=setup(t);
+  assert.equal((await x.call('list')).code,401);
+  assert.equal((await x.call('request',{email:'other@example.org'})).code,200);
+  assert.equal(x.code(),'');
+  const h=await x.request();
+  assert.ok(x.code());
+  assert.equal((await x.call('verify',{code:x.code()})).code,401);
+  const signed=await x.call('verify',{code:x.code()},h);
+  assert.equal(signed.code,200);
+  assert.match(signed.cookies[0],/HttpOnly; Secure; Path=\/; SameSite=Strict/);
+  assert.equal((await x.call('verify',{code:x.code()},h)).code,401);
+  assert.equal((await x.call('list',null,signed.cookie)).code,200);
+  assert.equal((await x.call('logout',{},signed.cookie)).code,200);
+  assert.equal((await x.call('list',null,signed.cookie)).code,401);
+});
+test('codes expire and stop working after five failed attempts',async t=>{
+  const x=setup(t), h=await x.request();
+  for(let i=0;i<5;i++)await x.call('verify',{code:x.code()==='99999999'?'11111111':'99999999'},h);
+  assert.equal((await x.call('verify',{code:x.code()},h)).code,401);
+  x.advance(610000);
+  const newer=await x.request();
+  x.advance(610000);
+  assert.equal((await x.call('verify',{code:x.code()},newer)).code,401);
+});
+test('protects changes against other origins, session expiry and missing authentication',async t=>{
+  const x=setup(t),{cookie}=await x.signIn();
+  assert.equal((await x.call('approve',{},cookie,'https://example.org')).code,403);
+  assert.equal((await x.call('generate',{})).code,401);
+  assert.equal((await x.call('generate',{notes:'Some source notes for my next post.'},cookie)).code,200);
+  x.advance(43200001);
+  assert.equal((await x.call('list',null,cookie)).code,401);
+});
+test('creates pending slots, prevents duplicates and requires new approval after every edit',async t=>{
+  const x=setup(t),{cookie}=await x.signIn(),day='2026-12-28';
+  const invoke=(action,input)=>x.call(action,input,cookie);
+  const draft={day,body:'Initial copy',state:'approved'};
+  assert.equal((await invoke('create',{...draft,day:'2026-12-29'})).code,400);
+  const {data:{row}}=await invoke('create',draft);
+  assert.equal(row.state,'pending');assert.equal(row.topic,'knowledge');assert.equal(row.token_hash,undefined);
+  assert.equal((await invoke('create',draft)).code,409);
+  assert.equal((await invoke('approve',{id:day,version:1,body:'Injected'})).data.row.body,draft.body);
+  assert.equal((await invoke('edit',{id:day,version:2,body:'Revised'})).data.row.state,'pending');
+  assert.equal((await invoke('approve',{id:day,version:1})).code,409);
+  assert.equal((await invoke('approve',{id:day,version:3})).data.row.body,'Revised');
+  assert.equal((await invoke('withdraw',{id:day,version:4})).data.row.state,'pending');
+  assert.equal((await invoke('reject',{id:day,version:5})).data.row.state,'rejected');
+  assert.equal((await invoke('approve',{id:day,version:6})).code,409);
+  assert.equal((await invoke('create',{...draft,day:'2026-12-31'})).data.row.topic,'news');
+  x.advance(86400000*4);
+  const renewed=await x.signIn();
+  assert.equal((await x.call('approve',{id:'2026-12-31',version:1},renewed.cookie)).code,409);
+});

@@ -2,6 +2,21 @@
 
 Monday’s post teaches an engineering lesson. Thursday’s post covers a recent technology announcement. The workflow can publish only the exact text you approve for that day and profile.
 
+## [Open Studio](https://studio.adityakr1108.tech)
+
+Use the owner Gmail address and enter the eight-digit sign-in code in the same browser within ten minutes. Each code works once. Sessions last twelve hours. Sign out on shared devices.
+
+- Select an upcoming Monday or Thursday in **Calendar**, or choose **New post**. **Generate with AI** uses the notes you paste. Include source text for news because the writer does not fetch URLs.
+- Check the LinkedIn preview, select **Save for review**, then **Approve** to schedule that exact version. Saving an edit or regenerating an approved post clears approval. **Withdraw approval** returns a scheduled post to the review queue.
+- Each date holds one post. At 8 AM the scheduler requests a reminder for a saved draft instead of generating another one. Rejecting a draft permanently skips that slot. A post approved in advance stays scheduled until you withdraw it, change it or reject it.
+- **Published** tracks confirmations received by this scheduler. Check LinkedIn before retrying an unconfirmed post. **Test drafts** are separate and cannot publish.
+
+### Maintaining Studio
+
+The Cloudflare Worker in `studio/` shares the portfolio's D1 reviews database. Apply `schema.sql` once to that database for login storage. Configure Worker secrets `STUDIO_OWNER` with the verified email destination and `STUDIO_MEMBER` with the scheduler's `PUBLISH_AS` value. Keep the LinkedIn token in GitHub Actions. The Worker uses Workers AI and Cloudflare email for sign-in. The portfolio Pages function sends review emails via Resend.
+
+From `studio/` run `npm ci`, `npm test` and `npm run deploy` with an authorized Wrangler session. The Worker deploys separately from the scheduler and portfolio.
+
 ## Your inbox
 
 - At 8 AM IST GitHub Actions starts preparing the post. The review email goes through Resend to contact@adityakr1108.tech. GitHub may start late.
