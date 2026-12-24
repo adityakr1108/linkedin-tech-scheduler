@@ -16,6 +16,7 @@ const dateKey=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'
 const today=dateKey(new Date()),initials=()=>esc(user.split(/\s+/).slice(0,2).map(v=>v.charAt(0)).join('').toUpperCase());
 let month=today.slice(0,7),user='',tag='',posts=[],defaultType='custom',busy=false,timer;
 let memberView='calendar',listPage=0,listRequest=0,memberPlan;
+let emailReady=false,connected=false;
 const route=location.pathname, incoming=new URLSearchParams(location.hash.slice(1)).get('invite')||'';
 const message=new URLSearchParams(location.search).get('notice');
 const inviteKey='studio-pending-invitation';
@@ -104,9 +105,9 @@ const privacyLink='<a href="/beta/privacy" target="_blank" rel="noopener">Privac
 function privacy(){
   shell('<article class="paper narrow"><span class="eyebrow">MEMBER STUDIO</span><h1>Privacy and terms</h1>'+
     '<p>Aditya Kumar operates this private beta. By connecting, you agree to use it only for your own LinkedIn profile and content you have the right to share.</p>'+
-    '<h2>When you sign in</h2><p>LinkedIn provides your member ID, display name and posting authorization on each sign-in. Studio uses your ID to keep your workspace separate. Your name and access token are encrypted in your session for up to 12 hours. Signing out deletes that session. Expired rows are cleared hourly.</p>'+
+    '<h2>When you sign in</h2><p>LinkedIn provides your member ID, display name and posting authorization on each sign-in. Studio uses your ID to keep your workspace separate. Your session lasts up to 12 hours. Studio encrypts the LinkedIn publishing token until it expires or you disconnect your workspace. Signing out ends your session. Expired tokens and codes are cleared hourly.</p>'+
     '<h2>Member directory</h2><p>To manage beta access, the owner can see your LinkedIn display name, join date, last sign-in, last Studio activity, session status and number of confirmed posts. Your name is stored separately in encrypted form and refreshed at sign-in. The directory retains the latest activity time and does not show your post text or tokens. Delete your workspace to remove this information.</p>'+
-    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, consent date, calendar text, post types, image choices and publishing status until you delete your account or the owner removes your membership. The owner can revoke access and end all sessions while keeping your workspace for later restoration. If you use AI, the post type, source notes and optional perspective you submit are sent to Cloudflare Workers AI to write a draft. Enabling the scheduler stores your preferences and notes and lets Cloudflare AI prepare private drafts using those details and recent openings even when signed out. Pause in Scheduler to stop future runs. Keep confidential information out of your notes. Review generated content for errors.</p>'+
+    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, a keyed hash of your verified sign-in email, consent date, calendar text, post types, image choices and publishing status until you delete your account or the owner removes your membership. The owner can revoke access and end all sessions while keeping your workspace for later restoration. If you use AI, the post type, source notes and optional perspective you submit are sent to Cloudflare Workers AI to write a draft. Enabling the scheduler stores your preferences and notes and lets Cloudflare AI prepare private drafts using those details and recent openings even when signed out. Pause in Scheduler to stop future runs. Keep confidential information out of your notes. Review generated content for errors.</p>'+
     '<h2>When you publish</h2><p>Only your final Publish now action sends the selected text and optional graphic to LinkedIn for public sharing. Planning a date never publishes a post.</p>'+
     '<h2>Leave the beta</h2><p>Choose Account → Delete workspace to remove your Studio data and sessions. You can also revoke access in LinkedIn settings. Deleting Studio data leaves posts already on LinkedIn in place. For access or deletion requests, contact <a href="mailto:contact@adityakr1108.tech">contact@adityakr1108.tech</a>.</p></article>');
 }
@@ -114,12 +115,32 @@ function login(){
   const hint={revoked:'Your Studio access has been revoked. Contact the owner to request access again.',invite:'Your invitation is missing, expired or already used. Ask the owner for a fresh private link.',token:'LinkedIn could not exchange the sign-in code. Start again from your invitation and contact the owner if this repeats.',permissions:'LinkedIn did not grant the required posting permission. Contact the owner to check the app permissions.',identity:'LinkedIn could not provide your profile identity. Contact the owner to check OpenID Connect access.',failed:'Studio could not complete sign-in. Retry from your invitation and tell the owner if it repeats.',expired:'Sign-in expired or was cancelled. Open your invitation again if this is your first visit.'}[message];
   shell('<article class="paper narrow"><span class="eyebrow">'+icon(LockKeyhole)+(invite?'INVITATION RECEIVED':'MEMBERS ONLY')+'</span>'+
     '<h1>Plan your next post<span>.</span></h1><p>Write a draft, preview it and share it when you’re ready. Only you can publish from your calendar.</p>'+
-    '<aside>Studio uses your LinkedIn ID and posting permission. The owner can revoke access or delete your workspace. They can see your saved display name, join date, last sign-in, latest activity, session status and published post count. Sign out to end this session or delete your workspace in Account.</aside>'+
+    '<aside>Studio uses your LinkedIn ID and posting permission. You can verify an email for future code sign-ins. The owner can revoke access or delete your workspace. They can see your saved display name, join date, last sign-in, latest activity, session status and published post count. Sign out to end this session or delete your workspace in Account.</aside>'+
     '<label class="agree"><input id="consent" type="checkbox"><span>I agree to the '+privacyLink+' and authorize Studio to use my LinkedIn account as described.</span></label>'+
-    btn('connect','Continue with LinkedIn',ArrowRight,'blue wide')+'<p id="hint">'+esc(hint||(invite?'This invitation can be used once.':'New here? Open the private link sent by the owner.'))+'</p></article>');
+    btn('connect','Continue with LinkedIn',ArrowRight,'blue wide')+
+    (!invite?btn('emailLogin','Sign in with email code',ArrowRight,'wide'):'')+
+    '<p id="hint">'+esc(hint||(invite?'This invitation can be used once.':'Registered members can use their verified email. New members need an invitation.'))+'</p></article>');
+  if($('emailLogin'))listen('emailLogin',()=>emailLogin());
   listen('connect',async()=>{
     if(!$('consent').checked){$('hint').textContent='Please review the terms and tick the box to continue.';return}
     const result=await call('start',{invite,consent:true,notice:'directory-v1'});location.assign(result.url);
+  });
+}
+function emailLogin(email=''){
+  shell('<article class="paper narrow"><span class="eyebrow">MEMBER SIGN-IN</span><h1>'+(email?'Check your inbox':'Sign in with email')+'<span>.</span></h1>'+
+    '<p>'+(email?'Enter the 8-digit code sent to your verified email.':'Enter the email you verified in your Studio account.')+'</p>'+
+    (email?'<label>Verification code<input id="emailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="00000000"></label>'+
+      btn('verifyEmail','Sign in',ArrowRight,'primary wide'):
+      '<label>Email address<input id="emailAddress" type="email" autocomplete="email" placeholder="you@example.com"></label>'+btn('requestEmail','Send code',ArrowRight,'primary wide'))+
+    btn('backLogin','Back to sign-in',ChevronLeft,'wide')+'</article>');
+  listen('backLogin',login);
+  if(email)listen('verifyEmail',async()=>{
+    await call('email-verify',{code:$('emailCode').value.trim()});
+    location.replace('/beta');
+  });
+  else listen('requestEmail',async()=>{
+    const value=$('emailAddress').value.trim();
+    await call('email-request',{email:value});emailLogin(value);
   });
 }
 function invitations(){
@@ -135,6 +156,7 @@ async function calendar(target=month){
   sessionStorage.removeItem(inviteKey);
   if(tag&&tag!==result.tag){location.reload();return}
   const plan=result.plan||defaults(false);
+  emailReady=!!result.emailReady;connected=!!result.connected;
   memberPlan=plan;
   ({tag,posts,name:user,defaultType='custom'}=result);month=target;
   const start=new Date(month+'-01T12:00:00');
@@ -148,7 +170,8 @@ async function calendar(target=month){
     start.setDate(start.getDate()+1);
   }
   const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+typeName(p.topic)+' · '+status[p.status]+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
-  memberFrame('<section class="wrap member-calendar"><div class="bar"><div><div class="cal-eyebrow">'+icon(CalendarDays)+' MEMBER WORKSPACE</div><h1>My calendar<span>.</span></h1><p>Plan, review and publish your LinkedIn posts.</p></div>'+
+  memberFrame('<section class="wrap member-calendar">'+(!emailReady?'<div class="member-email-prompt"><span>Set up email sign-in to return with a one-time code.</span>'+btn('setupEmail','Set up email',ArrowRight)+'</div>':'')+
+    '<div class="bar"><div><div class="cal-eyebrow">'+icon(CalendarDays)+' MEMBER WORKSPACE</div><h1>My calendar<span>.</span></h1><p>Plan, review and publish your LinkedIn posts.</p></div>'+
     '<div class="plan-actions">'+btn('planner',plan.paused?'Scheduler · Off':'Scheduler',CalendarDays)+btn('create','New post',Plus,'primary')+'</div>'+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
     btn('today','Today')+'<button id="prev" aria-label="Previous month">'+icon(ChevronLeft)+'</button><button id="next" aria-label="Next month">'+icon(ChevronRight)+'</button></nav></div>'+
     '<div class="grid">'+cells+'</div><div class="cal-legend"><span><i></i> Planned</span><span><i></i> Draft</span><span><i></i> Published</span></div></section><section class="paper agenda"><div class="agenda-head"><div class="cal-eyebrow">'+icon(Layers3)+' MONTHLY AGENDA</div><h2>This month <small>'+posts.length+'</small></h2></div>'+
@@ -161,6 +184,7 @@ async function calendar(target=month){
     calendar().catch(err=>note(err.message));
   }));
   listen('create',()=>edit(month===today.slice(0,7)?today:month+'-01'));
+  if($('setupEmail'))listen('setupEmail',()=>emailSetup());
   for(const b of document.querySelectorAll('[data-day]'))b.onclick=()=>{if(!busy)edit(b.dataset.day)};
 }
 async function showMemberView(view,page=0){
@@ -215,9 +239,29 @@ function modal(title,body){
 }
 function account(){
   modal('Account','<h2>'+esc(user)+'</h2><p>LinkedIn personal profile · '+privacyLink+'</p>'+
-    btn('out','Sign out',LogOut)+'<hr><p>Deleting this workspace removes all drafts, calendar entries and sign-ins. Posts on LinkedIn stay public. You will need another invitation to rejoin.</p>'+btn('delete','Delete workspace',Trash2,'danger'));
+    '<p>'+(emailReady?'Email sign-in is enabled.':'Verify an email to sign in with a code next time.')+'</p>'+
+    btn('setupEmail',emailReady?'Change sign-in email':'Set up email sign-in',ArrowRight)+'<hr><p>'+(connected?'LinkedIn is connected for publishing.':'Reconnect LinkedIn to publish.')+'</p>'+
+    btn('reconnect','Reconnect LinkedIn',ArrowRight)+'<hr>'+btn('out','Sign out',LogOut)+'<hr><p>Deleting this workspace removes all drafts, calendar entries and sign-ins. Posts on LinkedIn stay public. You will need another invitation to rejoin.</p>'+btn('delete','Delete workspace',Trash2,'danger'));
+  listen('setupEmail',emailSetup);
+  listen('reconnect',async()=>{
+    const result=await call('start',{consent:true,notice:'directory-v1'});location.assign(result.url);
+  });
   listen('out',async()=>{await call('logout');location.replace('/beta')});
   listen('delete',async()=>{if(confirm('Permanently delete your Studio workspace and all saved posts?')){await call('disconnect',{confirm:true});location.replace('/beta')}});
+}
+function emailSetup(){
+  modal('Set up email sign-in','<p>Verify an email address to sign in to this workspace with a one-time code.</p>'+
+    '<label>Email address<input id="bindEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>'+
+    '<footer>'+btn('sendBind','Send verification code',ArrowRight,'primary')+'</footer>');
+  listen('sendBind',async()=>{
+    await call('email-bind-request',{email:$('bindEmail').value.trim()});
+    modal('Verify email','<p>Enter the 8-digit code sent to your email.</p><label>Verification code<input id="bindCode" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>'+
+      '<footer>'+btn('confirmBind','Verify email',Check,'primary')+'</footer>');
+    listen('confirmBind',async()=>{
+      await call('email-bind-verify',{code:$('bindCode').value.trim()});
+      emailReady=true;panel.close();await calendar();note('Email sign-in enabled');
+    });
+  });
 }
 function edit(day,writer=false){
   const row=posts.find(p=>p.day===day);

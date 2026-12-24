@@ -76,6 +76,33 @@ function setup(t){
   return {sql,env,sends,uploads,call,login,begin,invite,issue,fail:()=>{fail=true}};
 }
 
+test('verified email codes create isolated sessions without LinkedIn sign-in',async t=>{
+  const x=setup(t),mail=[];
+  x.env.MAIL={send:async message=>mail.push(message)};
+  const a=await x.login('one'),b=await x.login('two','b'.repeat(64));
+  const bound=await a.act('email-bind-request',{email:'one@example.com'});
+  assert.equal(bound.status,200);
+  const pin=mail[0].text.match(/code is (\d{8})/)[1];
+  const cookie=bound.cookies[0]+'; '+a.cookie;
+  assert.equal((await x.call('email-bind-verify',{tag:b.session.data.tag,code:pin},bound.cookies[0]+'; '+b.cookie)).status,401);
+  // Request again after the address rate limit for the correct session.
+  x.sql.exec('DELETE FROM studio_auth WHERE id LIKE \'limit-%\'');
+  const retry=await a.act('email-bind-request',{email:'one@example.com'});
+  const next=mail.at(-1).text.match(/code is (\d{8})/)[1];
+  assert.equal((await x.call('email-bind-verify',{tag:a.session.data.tag,code:next},retry.cookies[0]+'; '+a.cookie)).status,200);
+  x.sql.exec('DELETE FROM studio_auth WHERE id LIKE \'limit-%\'');
+  const unknown=await x.call('email-request',{email:'unknown@example.com'});
+  assert.equal(unknown.status,200);assert.equal(mail.length,2);
+  const request=await x.call('email-request',{email:'ONE@example.com'});
+  const loginCode=mail.at(-1).text.match(/code is (\d{8})/)[1];
+  const verified=await x.call('email-verify',{code:loginCode},request.cookies[0]);
+  assert.equal(verified.status,200);
+  const calendar=await x.call('calendar',{month},verified.cookies[0]);
+  assert.equal(calendar.data.name,'Member one');assert.equal(calendar.data.emailReady,true);
+  assert.equal(calendar.data.connected,true);
+  assert.equal((await x.call('email-verify',{code:loginCode},request.cookies[0])).status,401);
+});
+
 test('member workspace views are isolated and validate pagination',async t=>{
   const x=setup(t);
   const a=await x.login('one'),b=await x.login('two','b'.repeat(64));

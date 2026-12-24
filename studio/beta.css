@@ -213,6 +213,9 @@ body:has(.member-shell){background:#f7f6f4}
 .member-status{font-size:11px;font-weight:650;font-style:normal;background:#fff0e8;color:#a43a17;padding:4px 8px;border-radius:6px;white-space:nowrap}
 .member-status.published{background:#e3f4e9;color:#17623c}
 .member-pages{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:16px}
+.member-email-prompt{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff0e9;border:1px solid #f1d7ca;border-radius:12px;padding:12px 15px;margin-bottom:20px;color:#754330;font-size:14px}
+.member-email-prompt button{white-space:nowrap}
+@media(max-width:600px){.member-email-prompt{align-items:start;flex-direction:column}}
 @media(max-height:740px){.member-sidebar{padding-top:14px}.member-brand{margin-bottom:12px}.member-channel{padding-block:9px}.member-sidebar h4{margin-top:14px}.member-nav{height:36px}}
 @media(max-width:920px){
   .member-shell{display:block}

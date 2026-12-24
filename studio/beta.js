@@ -3,6 +3,7 @@ import {publish} from './beta-publish.js';
 import {complete} from './writer.js';
 import {instructions,formatPost,styles} from './post.js';
 import {validType} from './post-types.js';
+import {memberEmail} from './member-email.js';
 
 const root='https://studio.adityakr1108.tech/beta', callback=root+'/callback';
 const loginCookie='__Host-beta-login', sessionCookie='__Host-beta-session';
@@ -32,10 +33,42 @@ async function session(req,env){
   if(!s)return null;
   const [iv,cipher]=s.sealed.split('.');
   const json=await crypto.subtle.decrypt(context(id,s.member,s.expires,bytes(iv)),await key(env),bytes(cipher));
-  return {...JSON.parse(new TextDecoder().decode(json)),id,member:s.member,tag:await hash('tab:'+raw)};
+  const payload=JSON.parse(new TextDecoder().decode(json));
+  if(payload.tokenExpires&&payload.tokenExpires<=Date.now())payload.token=null;
+  return {...payload,id,member:s.member,expires:s.expires,tag:await hash('tab:'+raw)};
+}
+async function rememberConnection(env,s){
+  if(!s.token||s.expires<=Date.now())return;
+  const sealed=await seal(env,'connection-v1',s.member,s.expires,{token:s.token,name:s.name});
+  await env.DB.prepare('INSERT INTO beta_connections(member,sealed,expires) SELECT member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL ON CONFLICT(member) DO NOTHING')
+    .bind(sealed,s.expires,s.member).run();
+}
+async function emailSession(env,member){
+  const db=env.DB,now=Date.now();
+  const row=await db.prepare('SELECT c.sealed,c.expires,d.display_name,m.consent FROM beta_members m LEFT JOIN beta_connections c USING(member) LEFT JOIN beta_directory d USING(member) WHERE m.member=? AND m.revoked_at IS NULL')
+    .bind(member).first();
+  if(!row)return null;
+  async function unseal(id,expires,value){
+    const [iv,cipher]=value.split('.');
+    const plain=await crypto.subtle.decrypt(context(id,member,expires,bytes(iv)),await key(env),bytes(cipher));
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
+  let name='LinkedIn member',token=null;
+  if(row.sealed){
+    const saved=await unseal('connection-v1',row.expires,row.sealed);
+    name=saved.name||name;
+    if(row.expires>now)token=saved.token;
+  }else if(row.display_name){
+    try{name=await unseal('directory-v1',row.consent,row.display_name)}catch{}
+  }
+  const raw=random(),id=await hash(raw),expires=now+12*hour;
+  const sealed=await seal(env,id,member,expires,{name,token,tokenExpires:row.expires||0});
+  const inserted=await db.prepare('INSERT INTO beta_sessions(id,member,sealed,expires) SELECT ?,member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL RETURNING id')
+    .bind(id,sealed,expires,member).first();
+  return inserted?cookie(sessionCookie,raw,12*3600):null;
 }
 export async function cleanBeta(db){
-  await db.batch(['beta_invites','beta_oauth','beta_sessions'].map(table=>
+  await db.batch(['beta_invites','beta_oauth','beta_sessions','beta_email_codes','beta_connections'].map(table=>
     db.prepare('DELETE FROM '+table+' WHERE expires<=?').bind(Date.now())));
 }
 function redirect(status,session='',seconds=0){
@@ -96,6 +129,8 @@ async function finish(req,env,params,trace){
   const display=String(name||'LinkedIn member').slice(0,90);
   const sealed=await seal(env,id,member,expires,{token:grant.access_token,name:display});
   const directoryName=await seal(env,'directory-v1',member,now,display);
+  const connectionExpires=now+(grant.expires_in-60)*1000;
+  const connection=await seal(env,'connection-v1',member,connectionExpires,{token:grant.access_token,name:display});
   // D1 batches are transactional. A new account can only be created from an unspent invitation.
   const old=read(req,sessionCookie);
   trace.stage='storage';
@@ -108,7 +143,9 @@ async function finish(req,env,params,trace){
     db.prepare('INSERT INTO beta_sessions(id,member,sealed,expires) SELECT ?,member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL RETURNING id')
       .bind(id,sealed,expires,member),
     db.prepare('INSERT INTO beta_directory(member,display_name,last_seen) SELECT member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL ON CONFLICT(member) DO UPDATE SET display_name=excluded.display_name,last_seen=excluded.last_seen')
-      .bind(directoryName,now,member)
+      .bind(directoryName,now,member),
+    db.prepare('INSERT INTO beta_connections(member,sealed,expires) SELECT member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL ON CONFLICT(member) DO UPDATE SET sealed=excluded.sealed,expires=excluded.expires')
+      .bind(connection,connectionExpires,member)
   ]);
   if(saved.results.length)return redirect('',raw,seconds);
   const blocked=await db.prepare('SELECT 1 FROM beta_members WHERE member=? AND revoked_at IS NOT NULL').bind(member).first();
@@ -129,7 +166,8 @@ async function memberAction(env,s,action,data){
     const {results}=await db.prepare('SELECT '+fields+' FROM beta_posts WHERE member=? AND day BETWEEN ? AND ? ORDER BY day')
       .bind(s.member,data.month+'-01',data.month+'-31').all();
     const recent=await db.prepare('SELECT topic FROM beta_posts WHERE member=? ORDER BY modified DESC,rowid DESC LIMIT 1').bind(s.member).first();
-    return json({name:s.name,tag:s.tag,posts:results,plan:await readPlan(db,s.member,false),defaultType:recent?.topic||'custom'});
+    const emailReady=!!await db.prepare('SELECT 1 FROM beta_emails WHERE member=?').bind(s.member).first();
+    return json({name:s.name,tag:s.tag,posts:results,plan:await readPlan(db,s.member,false),defaultType:recent?.topic||'custom',emailReady,connected:!!s.token});
   }
   if(data.tag!==s.tag)return error('Your account changed. Refresh before continuing.',403);
   if(action==='posts'){
@@ -188,7 +226,7 @@ async function memberAction(env,s,action,data){
       .bind(data.id,s.id,data.version).first();
     return row?json({ok:true}):changed();
   }
-  if(action==='publish')return publish(env,s,data);
+  if(action==='publish')return s.token?publish(env,s,data):error('Reconnect LinkedIn in Account before publishing.',403);
   return error('Unknown action.',404);
 }
 
@@ -212,7 +250,10 @@ async function manageAccess(db,data){
   const revoke=operation==='revoke';
   if(revoke!==(row.revoked_at===null))return stale();
   const changes=[db.prepare('UPDATE beta_members SET revoked_at=?'+match).bind(revoke?Date.now():null,...target)];
-  if(revoke)changes.push(db.prepare('DELETE FROM beta_sessions WHERE member IN (SELECT member FROM beta_members WHERE admission=? AND revoked_at IS NOT NULL)').bind(row.admission));
+  if(revoke){
+    changes.push(db.prepare('DELETE FROM beta_sessions WHERE member IN (SELECT member FROM beta_members WHERE admission=? AND revoked_at IS NOT NULL)').bind(row.admission));
+    changes.push(db.prepare('DELETE FROM beta_connections WHERE member IN (SELECT member FROM beta_members WHERE admission=? AND revoked_at IS NOT NULL)').bind(row.admission));
+  }
   const [updated]=await db.batch(changes);
   return updated.results.length?json({ok:true}):stale();
 }
@@ -284,8 +325,12 @@ export async function beta(req,env,url){
     return json({url:root+'#invite='+code});
   }
   if(action==='start')return start(req,env,data);
+  if(['email-request','email-verify'].includes(action))
+    return memberEmail(req,env,action,data,null,{hash,createSession:member=>emailSession(env,member)});
   const s=await session(req,env);
   if(!s)return error('Sign in to continue.',401);
+  if(['email-bind-request','email-bind-verify'].includes(action))
+    return memberEmail(req,env,action,data,s,{hash,rememberConnection:member=>rememberConnection(env,member)});
   const result=await memberAction(env,s,action,data);
   if(result.ok&&action!=='disconnect'){
     const now=Date.now();
