@@ -121,7 +121,9 @@ def evidence(item):
             "evidence": item["evidence"], "published": item.get("published")}
 
 
-def format_issue(post, url):
+def format_issue(post, url, topic=None):
+    if topic == "knowledge" and re.search(r"(?im)^(?:new |just released|announcing |breaking[: ])", post):
+        return "Remove unsupported novelty claims. Begin with a specific hypothetical question."
     points = re.findall(r"^• [^\n—]{1,32} — [^\n]{1,110}$", post, re.MULTILINE)
     if len(points) != 3:
         return "Use exactly three '• Label — Explanation.' lines with short standalone explanations"
@@ -161,7 +163,8 @@ if the sole issue is a factual overreach that can be removed using this evidence
 def draft(topic, options, history):
     previous = [x["title"][:105] for x in history[-20:] if x.get("title")]
     task = ("Teach the supplied engineering concept through a realistic hypothetical "
-            "example. Start with 'Imagine' or 'Suppose'. Never report an incident "
+            "example. Start with 'What if' or 'Suppose' and describe an actual problem in "
+            "the same sentence. Do not describe a lesson as a new release. Never report an incident "
             "as real or name an affected company. Show the practical "
             "failure, a solution and a trade-off." if topic == "knowledge" else
             "Choose one consequential new AI model, developer tool or platform change. "
@@ -174,8 +177,10 @@ def draft(topic, options, history):
     instructions = task + """
 Write a LinkedIn post for backend developers in natural English. Use 110 to 170 words.
 Explain ONE new idea. Never recycle a lesson or news event in the recent titles.
+For a lesson, show the problem, the mechanism and one step a reader can try.
+Do not imply guaranteed outcomes when the evidence only says something can happen.
 Explain the mechanism in ordinary words before using technical terms. Spell out
-unfamiliar acronyms, or omit them. Use a specific example and a limitation
+unfamiliar acronyms, or omit them. Define every named concept, including in captions. Use a specific example and a limitation
 supported by the evidence. Avoid defaulting to payment retries.
 Put a concrete engineering problem or the announcement in one opening line of at most
 16 words. Leave a blank line between sections. Explain the consequences in one or
@@ -201,7 +206,7 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
         raise RuntimeError("No suitable verified topic. Skipping.")
     source = options[idx]
     post = prepare_post(topic, result["post"])
-    issue = format_issue(post, source["url"])
+    issue = format_issue(post, source["url"], topic)
     audit = None if issue else review(evidence(source), post, previous)
     if issue or (audit["approved"] is False and audit.get("correctable") is True):
         feedback = issue or audit["reason"][:400]
@@ -213,7 +218,7 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
         if retry["index"] != 0:
             raise RuntimeError("No suitable replacement draft. Skipping.")
         post = prepare_post(topic, retry["post"])
-        issue = format_issue(post, source["url"])
+        issue = format_issue(post, source["url"], topic)
         if issue:
             raise RuntimeError(f"Replacement draft rejected ({issue}). Skipping.")
         audit = review(evidence(source), post, previous)

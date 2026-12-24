@@ -35,12 +35,14 @@ async function generate(env,data){
   const reference=original?.url?original:{evidence:notes};
   const url=original?.url||notes.match(/https:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,;]+$/,'')||'';
   const prompt=instructions(data.style,data.topic)+' '+guidance+
-    ' Do not output links. The source will be attached separately. Avoid previous topics, including reworded examples. If needed pick another supported angle or return SKIP.';
-  const result=await complete(env.AI,prompt,{notes,reference,prior});
-  const body=formatPost(result);
+    ' Preserve any conditions and uncertainty. Never turn a possibility into a guarantee. Explain each term as you introduce it. Do not add a trade-off unless the notes support it. Do not output links. The source will be attached separately. Avoid previous topics, including reworded examples. If needed pick another supported angle or return SKIP.';
+  const withoutLinks=s=>s.replace(/https?:\/\/\S+/gi,'').trim();
+  const result=await complete(env.AI,prompt,{notes:withoutLinks(notes),evidence:withoutLinks(reference.evidence),prior});
+  const clean=url?result.replaceAll(url,'').replace(/^\s*Source:\s*$/gim,''):result;
+  const body=formatPost(clean);
   if(!valid(body)||body==='SKIP'||/https?:\/\/|www\./i.test(body))
     return error('Add more evidence or a different topic and try again.',422);
-  const verdict=await complete(env.AI,'Reply with PASS only if the draft matches the evidence, explains its technical terms simply and covers a different concept from the supplied previous topics. Allow clear hypothetical examples and suggestions. Otherwise reply FAIL.',{reference,body,prior});
+  const verdict=await complete(env.AI,'Reply with PASS only if the draft matches the evidence, explains its technical terms simply and covers a different concept from the supplied previous topics. Reject any invented claims or guarantees, including claims that a signal always stops downstream work. Allow clear hypothetical examples and suggestions. Otherwise reply FAIL.',{reference,body,prior});
   if(verdict!=='PASS')return error('The topic repeats earlier material or needs stronger evidence. Add a fresh example and source notes.',422);
   const text=body+(url?'\n\nSource: '+url:'');
   if(!valid(text))return error('The draft is too long. Try shorter notes.',422);
