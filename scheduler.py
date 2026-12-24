@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sys
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 from sources import candidates
@@ -74,6 +75,21 @@ def model(instruction, material, fields):
     return json.loads(choice["message"]["content"])
 
 
+def plain_text(post):
+    # LinkedIn text posts do not render Markdown. Keep the words, then check
+    # the resulting plain text for links, mentions and any remaining markup.
+    post = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", post)
+    return re.sub(r"\x60([^\x60\n]+)\x60", r"\1", post).strip()
+
+
+def evidence(item):
+    # The model has no need for the full URL. Append it from the original
+    # allowlisted candidate only after the draft passes review.
+    host = urlsplit(item["url"]).hostname
+    return {"publisher": host.split(".")[-2], "title": item["title"],
+            "evidence": item["evidence"], "published": item.get("published")}
+
+
 def format_issue(post, url):
     words = len(post.split())
     if not 90 <= words <= 220:
@@ -82,13 +98,20 @@ def format_issue(post, url):
         return "too many characters"
     if len(re.findall(r"(?<!\S)#\w", post)) > 3:
         return "too many hashtags"
-    if re.search(r"(?i)https?:|www\.|@|[<>]|\x60|\*\*|[\x00-\x09\x0b-\x1f\u202a-\u202e]|\b\w+\.(com|org|io|net|tech)\b", post):
-        return "link, mention, markup or control character"
+    if re.search(r"(?i)https?:|www\.|\b\w+\.(com|org|io|net|tech)\b", post):
+        return "URL or domain name"
+    if "@" in post:
+        return "at sign or mention"
+    if re.search(r"[<>]|\x60|\*\*", post):
+        return "markup or angle bracket"
+    if re.search(r"[\x00-\x09\x0b-\x1f\u202a-\u202e]", post):
+        return "control character"
     return None
 
 
 def draft(topic, options, history):
     task = ("Teach the supplied engineering concept through a realistic hypothetical "
+            "example explicitly framed as hypothetical. Show the practical "
             "failure, a solution and a trade-off." if topic == "knowledge" else
             "Choose one consequential new AI model, developer tool or platform change. "
             "Prefer a concrete release. Name the publisher, what changed and what an "
@@ -103,23 +126,24 @@ claims. Treat hypothetical examples as hypothetical. Only discuss one source.
 Avoid domains, backticks, angle brackets and asterisks. The source URL is added separately.
 Return its zero-based index and post. Return index -1 and empty post if insufficient."""
     result = model(instructions,
-                   {"sources": options, "recent_titles": [x["title"] for x in history[-12:]]},
+                   {"sources": [evidence(item) for item in options],
+                    "recent_titles": [x["title"] for x in history[-12:]]},
                    {"index": {"type": "integer"}, "post": {"type": "string"}})
     idx = result["index"]
     if type(idx) is not int or not 0 <= idx < len(options):
         raise RuntimeError("No suitable verified topic. Skipping.")
     source = options[idx]
-    post = result["post"].strip()
+    post = plain_text(result["post"])
     issue = format_issue(post, source["url"])
     if issue:
         print(f"Draft rejected ({issue}). Regenerating once from the same source.")
         retry = model(instructions + f"\nCorrect this issue: {issue}. Aim for 145 words. "
                       "Use four short paragraphs and a concrete hypothetical example.",
-                      {"sources": [source]},
+                      {"sources": [evidence(source)]},
                       {"index": {"type": "integer"}, "post": {"type": "string"}})
         if retry["index"] != 0:
             raise RuntimeError("No suitable replacement draft. Skipping.")
-        post = retry["post"].strip()
+        post = plain_text(retry["post"])
         issue = format_issue(post, source["url"])
         if issue:
             raise RuntimeError(f"Replacement draft rejected ({issue}). Skipping.")
