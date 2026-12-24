@@ -1,3 +1,4 @@
+import {complete,guidance} from './writer.js';
 import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
 import { owner, login, allow, random, json, error } from './auth.js';
@@ -26,13 +27,29 @@ async function generate(env,data){
   const notes=typeof data.notes==='string'?data.notes.trim():'';
   if(notes.length<15||notes.length>2900)return error('Provide 15–2900 characters of notes or source material.');
   if(!await allow(env.DB,'generate',3600000,20))return error('AI limit reached for this hour. You can keep writing manually.',429);
-  const res=await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
-    messages:[{role:'system',content:instructions(data.style,data.topic)},
-      {role:'user',content:notes}],max_tokens:650
-  });
-  const text=formatPost(res.response||'');
-  const links=s=>s.match(/https?:\/\/[^\s<>]+/ig)||[];
-  if(!valid(text)||links(text).some(link=>!links(notes).includes(link)))return error('The model returned unusable text or an extra link. Try more specific notes.',422);
+  const member=env.STUDIO_MEMBER.trim();
+  const previous=data.id?await env.DB.prepare('SELECT source FROM reviews WHERE id=? AND member=?').bind(data.id,member).first():null;
+  const original=previous?JSON.parse(previous.source):null;
+  const history=await env.DB.prepare('SELECT title FROM used_topics WHERE member=? ORDER BY rowid DESC LIMIT 24').bind(member).all();
+  const prior=previous?[]:history.results.map(item=>item.title.slice(0,120));
+  const reference=original?.url?original:{evidence:notes};
+  const url=original?.url||notes.match(/https:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,;]+$/,'')||'';
+  const prompt=instructions(data.style,data.topic)+' '+guidance+
+    ' Do not output links. The source will be attached separately. Avoid previous topics, including reworded examples. If needed pick another supported angle or return SKIP.';
+  const result=await complete(env.AI,prompt,{notes,reference,prior});
+  const body=formatPost(result);
+  if(!valid(body)||body==='SKIP'||/https?:\/\/|www\./i.test(body))
+    return error('Add more evidence or a different topic and try again.',422);
+  const verdict=await complete(env.AI,'Reply with PASS only if the draft matches the evidence, explains its technical terms simply and covers a different concept from the supplied previous topics. Allow clear hypothetical examples and suggestions. Otherwise reply FAIL.',{reference,body,prior});
+  if(verdict!=='PASS')return error('The topic repeats earlier material or needs stronger evidence. Add a fresh example and source notes.',422);
+  const text=body+(url?'\n\nSource: '+url:'');
+  if(!valid(text))return error('The draft is too long. Try shorter notes.',422);
+  if(!previous){
+    const title=body.split('\n')[0].slice(0,170);
+    const saved=await env.DB.prepare('INSERT OR IGNORE INTO used_topics(member,day,topic,title,url) VALUES(?,?,?,?,?) RETURNING title')
+      .bind(member,new Date(Date.now()+19800000).toISOString().slice(0,10),data.topic==='news'?'news':'knowledge',title,url||'studio:'+title).first();
+    if(!saved)return error('This source or opening has already been used. Pick a different one.',409);
+  }
   return json({body:text});
 }
 
@@ -54,7 +71,7 @@ export async function content(env,action,data){
   if(action==='create'){
     const s=slot(data.day,Date.now(),data.topic);
     if(!s||!valid(data.body))return error('Choose a future date at 9 AM IST and enter 1–2900 characters.');
-    const source={title:'Studio draft',evidence:data.body,url:''};
+    const source={title:data.body.split('\n')[0],evidence:data.body,url:'',reference:data.body.match(/^Source: (https:\/\/\S+)$/m)?.[1]||''};
     const row=await db.prepare("INSERT INTO reviews(id,day,topic,member,test,token_hash,deadline,source,body,visual_mode) VALUES(?,?,?,?,0,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING "+columns)
       .bind(crypto.randomUUID(),data.day,s.topic,member,'studio-'+random(),s.deadline,JSON.stringify(source),data.body,mode).first();
     return row?json({row},201):error('There is already a post for that date. Open it to make changes.',409);

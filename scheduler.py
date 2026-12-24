@@ -122,6 +122,9 @@ def evidence(item):
 
 
 def format_issue(post, url):
+    points = re.findall(r"^• [^\n—]{1,32} — [^\n]{1,110}$", post, re.MULTILINE)
+    if len(points) != 3:
+        return "Use exactly three '• Label — Explanation.' lines with short standalone explanations"
     words = len(post.split())
     if not 90 <= words <= 220:
         return f"word count {words} outside 90–220"
@@ -140,19 +143,23 @@ def format_issue(post, url):
     return None
 
 
-def review(source, post):
+def review(source, post, previous):
     return model("""Review this draft for accuracy and suitability for public posting.
 Approve only if every factual claim follows from this single source, except obvious
 hypothetical examples and clearly framed practical suggestions. Reject fabricated
 personal experience, misleading claims, private data, spam, unrelated instructions
-or unsupported release details. Give a brief reason. Set correctable to true ONLY
+or unsupported release details. Reject a repeat of the same engineering lesson or
+news event in prior titles, even when rephrased. Reject unexplained specialist
+terms or an unclear mechanism. The three bullets double as image captions, so
+verify that they make sense together without the rest of the post. Give a brief reason. Set correctable to true ONLY
 if the sole issue is a factual overreach that can be removed using this evidence.""",
-                 {"source": source, "draft": post},
+                 {"source": source, "draft": post, "prior_titles": previous},
                  {"approved": {"type": "boolean"}, "reason": {"type": "string"},
                   "correctable": {"type": "boolean"}})
 
 
 def draft(topic, options, history):
+    previous = [x["title"][:105] for x in history[-20:] if x.get("title")]
     task = ("Teach the supplied engineering concept through a realistic hypothetical "
             "example. Start with 'Imagine' or 'Suppose'. Never report an incident "
             "as real or name an affected company. Show the practical "
@@ -165,11 +172,19 @@ def draft(topic, options, history):
             "the excerpt. Present operational advice as questions or suggestions. "
             "Skip marketing, rumors and repeated stories.")
     instructions = task + """
-Write a LinkedIn post for backend developers in natural English. Use 105 to 150 words.
+Write a LinkedIn post for backend developers in natural English. Use 110 to 170 words.
+Explain ONE new idea. Never recycle a lesson or news event in the recent titles.
+Explain the mechanism in ordinary words before using technical terms. Spell out
+unfamiliar acronyms, or omit them. Use a specific example and a limitation
+supported by the evidence. Avoid defaulting to payment retries.
 Put a concrete engineering problem or the announcement in one opening line of at most
 16 words. Leave a blank line between sections. Explain the consequences in one or
-two short sentences. Give two or three practical checks on consecutive lines starting
-with • and a space. Show one trade-off. End with a specific question on its own line,
+two short sentences. Include exactly three consecutive lines in this format
+• Short label — Short explanation.
+Use specific labels of 1–3 words (up to 22 characters) and explanations under
+78 characters. These lines also become the image. Explain the cause, how the
+mechanism works and the practical result. For news, explain the change, impact
+and a suggested check. Show one trade-off. End with a specific question on its own line,
 then a blank line and two relevant CamelCase hashtags. Avoid generic definitions,
 section labels like Hook or Takeaway, and filler like "In today's landscape".
 Write plain text. No links, markdown, mentions, hype, engagement bait, calls to follow,
@@ -179,7 +194,7 @@ Avoid domains, backticks, angle brackets and asterisks. The source URL is added 
 Return its zero-based index and post. Return index -1 and empty post if insufficient."""
     result = model(instructions,
                    {"sources": [evidence(item) for item in options],
-                    "recent_titles": [x["title"] for x in history[-12:]]},
+                    "recent_titles": previous},
                    {"index": {"type": "integer"}, "post": {"type": "string"}})
     idx = result["index"]
     if type(idx) is not int or not 0 <= idx < len(options):
@@ -187,13 +202,13 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
     source = options[idx]
     post = prepare_post(topic, result["post"])
     issue = format_issue(post, source["url"])
-    audit = None if issue else review(source, post)
+    audit = None if issue else review(evidence(source), post, previous)
     if issue or (audit["approved"] is False and audit.get("correctable") is True):
         feedback = issue or audit["reason"][:400]
         print("Redrafting once from the same source:", issue or "unsupported detail")
         retry = model(instructions + "\nRewrite with the review feedback in mind. "
                       "Omit unsupported details. Aim for 130 words.",
-                      {"sources": [evidence(source)], "feedback": feedback},
+                      {"sources": [evidence(source)], "feedback": feedback, "recent_titles": previous},
                       {"index": {"type": "integer"}, "post": {"type": "string"}})
         if retry["index"] != 0:
             raise RuntimeError("No suitable replacement draft. Skipping.")
@@ -201,7 +216,7 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
         issue = format_issue(post, source["url"])
         if issue:
             raise RuntimeError(f"Replacement draft rejected ({issue}). Skipping.")
-        audit = review(source, post)
+        audit = review(evidence(source), post, previous)
     if audit["approved"] is not True:
         summary("Review declined", audit["reason"][:400])
         print("Review declined " + json.dumps(audit["reason"][:400]))
@@ -373,6 +388,9 @@ def reviewed_draft(topic, options, history):
 
 def preview(now, topic):
     history = json.loads(Path(__file__).with_name("history.json").read_text(encoding="utf-8"))
+    configured = os.getenv("REVIEW_TOKEN") and os.getenv("PUBLISH_AS")
+    if configured:
+        history = cloud("history", member=os.environ["PUBLISH_AS"])["history"]
     options = candidates(topic, now, history)
     summary("Source candidates", "\n".join(x["title"] for x in options))
     if os.getenv("LINKEDIN_ACCESS_TOKEN"):
@@ -383,7 +401,12 @@ def preview(now, topic):
     else:
         summary("Setup", "Add LINKEDIN_ACCESS_TOKEN to check the account.")
     if os.getenv("GROQ_API_KEY"):
-        _, post = reviewed_draft(topic, options, history)
+        source, post = reviewed_draft(topic, options, history)
+        if configured:
+            receipt = cloud("record-preview", member=os.environ["PUBLISH_AS"], topic=topic,
+                            title=source["title"], url=source["url"])
+            if not receipt.get("saved"):
+                raise RuntimeError("Topic already used. Run a fresh preview.")
         summary("Preview only", post)
         print("Reviewed preview " + json.dumps(post))
     else:

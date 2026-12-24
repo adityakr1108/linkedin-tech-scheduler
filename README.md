@@ -14,6 +14,8 @@ Use the owner Gmail address and enter the eight-digit sign-in code in the same b
 
 ### Maintaining Studio
 
+The scheduler uses Groq’s openai/gpt-oss-120b. Studio and email rewrites use the same model through Workers AI. Sync studio/writer.js with writer.js in the portfolio project. Both previews render source-labelled cards directly from three reviewed bullet lines, without an image API.
+
 The visual renderer lives in `studio/visual.js`. Sync changes to `post-visual.js` in the portfolio repository for the email review page. Existing databases without image fields require the one-time `review-visual-migration.sql` from that repository. Fresh deployments use `review.sql`.
 
 The Cloudflare Worker in `studio/` shares the portfolio's D1 reviews database. Apply `schema.sql` once to that database for login storage. Configure Worker secrets `STUDIO_OWNER` with the verified email destination and `STUDIO_MEMBER` with the scheduler's `PUBLISH_AS` value. Keep the LinkedIn token in GitHub Actions. The Worker uses Workers AI and Cloudflare email for sign-in. The portfolio Pages function sends review emails via Resend.
@@ -44,6 +46,6 @@ To pause, disable the workflow and cancel outstanding runs. For an existing appr
 
 GitHub [secrets](https://github.com/adityakr1108/linkedin-tech-scheduler/settings/secrets/actions) include GROQ_API_KEY, LINKEDIN_ACCESS_TOKEN and REVIEW_TOKEN. The [variable](https://github.com/adityakr1108/linkedin-tech-scheduler/settings/variables/actions) PUBLISH_AS pins the LinkedIn member ID. Renew your [LinkedIn access token](https://www.linkedin.com/developers/tools/oauth/token-generator) before expiry with openid, profile and w_member_social. Run a preview to confirm the account. Use the [Groq console](https://console.groq.com/keys) to manage the model key.
 
-Cloudflare Pages production uses RESEND_API_KEY and REVIEW_TOKEN_SHA256, the lowercase hex SHA-256 of REVIEW_TOKEN with no newline. REVIEW_DB binds the dedicated linkedin-reviews database, initialized from review.sql in the portfolio. AI binds Workers AI for user-requested rewrites. Keep secrets out of files, messages and logs. History comes from D1 for scheduled drafts. The older history.json serves local previews only. Test rows are pruned on a subsequent submission after expiry.
+Cloudflare Pages production uses RESEND_API_KEY and REVIEW_TOKEN_SHA256, the lowercase hex SHA-256 of REVIEW_TOKEN with no newline. REVIEW_DB binds the dedicated linkedin-reviews database, initialized from review.sql in the portfolio. AI binds Workers AI for user-requested rewrites. Keep secrets out of files, messages and logs. History comes from D1 for scheduled drafts. The older history.json serves offline previews only. Run review.sql once to initialize or backfill used_topics. GitHub previews, practice emails and live drafts share this persistent history. Selecting a preview consumes the topic. Expired or rejected drafts do not release it. Once the curated catalogue is exhausted the scheduler checks the recent feeds and skips if no suitable source is available. Rewriting one draft keeps the original topic. Test rows are pruned on a subsequent submission after expiry.
 
 Run python -m unittest -v with Python 3.11 or newer. No extra packages are required. The UI and service tests are in the portfolio repository and run with npm test on Node 24.

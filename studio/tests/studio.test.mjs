@@ -10,6 +10,7 @@ function setup(t){
   sql.exec(readFileSync('schema.sql','utf8'));
   sql.exec("CREATE TABLE reviews (id TEXT PRIMARY KEY,day TEXT,topic TEXT,member TEXT,test INTEGER,token_hash TEXT,deadline INTEGER,source TEXT,body TEXT,visual TEXT,visual_mode TEXT DEFAULT 'auto',version INTEGER DEFAULT 1,state TEXT DEFAULT 'pending');");
   sql.exec('CREATE UNIQUE INDEX one_live_review ON reviews(day) WHERE test=0');
+  sql.exec("CREATE TABLE used_topics(member TEXT,day TEXT,topic TEXT,title TEXT,url TEXT, UNIQUE(member,title), UNIQUE(member,url))");
   let now=Date.parse('2026-12-27T15:00:00+05:30'),code='';
   t.mock.method(Date,'now',()=>now);
   function prepare(q){
@@ -22,7 +23,10 @@ function setup(t){
   }
   const env={DB:{prepare,batch:stmts=>stmts.map(s=>s.batch())},STUDIO_MEMBER:'owner',STUDIO_OWNER:'private@example.org',
     MAIL:{async send(msg){assert.equal(msg.to,env.STUDIO_OWNER);code=msg.text.match(/\b\d{8}\b/)[0]}},
-    AI:{run:async()=>({response:'Generated draft for review'})}};
+    AI:{run:async(model,request)=>{
+      assert.equal(model,'@cf/openai/gpt-oss-120b');
+      return {response:request.messages[0].content.includes('PASS')?'PASS':'Generated draft for review'};
+    }}};
   const origin='https://studio.adityakr1108.tech';
   async function call(action,data,cookie='',from=origin){
     const req=new Request(origin+'/api/'+action,{method:data?'POST':'GET',headers:{Origin:from,Cookie:cookie,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
@@ -64,6 +68,7 @@ test('protects changes against other origins, session expiry and missing authent
   assert.equal((await x.call('approve',{},cookie,'https://example.org')).code,403);
   assert.equal((await x.call('generate',{})).code,401);
   assert.equal((await x.call('generate',{notes:'Some source notes for my next post.'},cookie)).code,200);
+  assert.equal((await x.call('generate',{notes:'Some source notes for my next post.'},cookie)).code,409);
   x.advance(43200001);
   assert.equal((await x.call('list',null,cookie)).code,401);
 });

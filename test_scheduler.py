@@ -13,7 +13,10 @@ THU = MON.replace(day=31)
 ENV = {"SCHEDULE": "10 3 * * *", "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": app.REPO,
        "PUBLISH_AS": "member123", "GROQ_API_KEY": "mock", "LINKEDIN_ACCESS_TOKEN": "mock"}
-POST = ("An example of a retried request with a stable key. " * 12).strip()
+POST = ("An example of a retried request with a stable key. " * 10).strip() + (
+    "\n\n• Retry — A request may already have succeeded."
+    "\n• Identity — Reuse its key for the same operation."
+    "\n• Result — Return the previous result.")
 OPTIONS = sources.candidates("knowledge", MON, [])
 
 
@@ -60,8 +63,20 @@ class TestSources(TestCase):
                 sources.candidates("news", THU, OPTIONS)
 
     def test_rotate(self):
-        next_lesson = sources.candidates("knowledge", THU, [{"topic": "knowledge"}])
+        next_lesson = sources.candidates("knowledge", THU, OPTIONS)
         self.assertNotEqual(next_lesson, OPTIONS)
+
+    def test_no_wrap_after_catalogue_exhaustion(self):
+        used = [{"title":t, "url":u} for t,u,_ in sources.LESSONS]
+        with patch("sources.fetch",return_value=[]), self.assertRaises(RuntimeError):
+            sources.candidates("knowledge",MON,used)
+
+    def test_news_tracking_links_and_rewording(self):
+        old = {"title":"Introducing Go cache updates","url":"https://github.blog/update"}
+        items = [dict(old,title="Another title",url=old["url"]+"/?utm_campaign=x",evidence=POST),
+                 dict(old,title="Go cache updates now available",url="https://github.blog/second",evidence=POST)]
+        with patch("sources.fetch",return_value=items), self.assertRaises(RuntimeError):
+            sources.candidates("news",THU,[old])
 
 
 @patch.dict(os.environ, ENV, clear=True)
@@ -257,3 +272,12 @@ class TestPublishing(TestCase):
             with self.assertRaises(RuntimeError):
                 app.upload_visual("member123",encoded)
             self.assertEqual(call.call_count,1)
+    def test_configured_preview_uses_shared_history_without_sending(self):
+        old = dict(OPTIONS[0],topic="knowledge")
+        self.api.side_effect=[{"history":[old]}, {"sub":"member123"}, {"saved":True}]
+        fresh=sources.candidates("knowledge",MON,[old])[0]
+        with patch.dict(os.environ, REVIEW_TOKEN="mock"), patch("scheduler.reviewed_draft",return_value=(fresh,POST)):
+            app.preview(MON,"knowledge")
+        self.assertEqual(self.api.call_args_list[-1].args[2]["action"], "record-preview")
+        self.assertNotEqual(self.api.call_args_list[-1].args[2]["url"], old["url"])
+        self.assertEqual(self.api.call_count,3)

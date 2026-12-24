@@ -64,21 +64,38 @@ def fetch(pair, now):
         return []
 
 
+def canonical(url):
+    parts = urlsplit(url)
+    return (parts.netloc.lower().removeprefix("www.") + parts.path.rstrip("/")).casefold()
+
+
+def terms(title):
+    words = re.findall(r"[a-z0-9]+", title.casefold())
+    stop = set("a an and at for from how in is new now of on the to with introduces introducing announces available".split())
+    return {word for word in words if word not in stop}
+
+
 def candidates(topic, now, history):
+    used = {canonical(item["url"]) for item in history if item.get("url")}
+    titles = [terms(item.get("title", "")) for item in history]
+
+    def fresh(item):
+        words = terms(item["title"])
+        return (canonical(item["url"]) not in used and
+                not any(old and len(words & old) / len(words | old) >= .72 for old in titles))
+
     if topic == "knowledge":
-        index = sum(item["topic"] == topic for item in history) % len(LESSONS)
-        title, url, evidence = LESSONS[index]
-        return [dict(title=title, url=url, evidence=evidence)]
-    used = {item["url"] for item in history}
+        for title, url, evidence in LESSONS:
+            item = dict(title=title, url=url, evidence=evidence)
+            if fresh(item):
+                return [item]
+    # When the curated lessons run out, teach from fresh first-party technical
+    # writing instead of wrapping back to the first lesson.
     with ThreadPoolExecutor(max_workers=7) as pool:
         feeds = list(pool.map(lambda pair: fetch(pair, now), FEEDS.items()))
     for feed in feeds:
-        feed[:] = [item for item in feed if item["url"] not in used]
-    # Give each publisher a chance before taking another item from a busy feed.
+        feed[:] = [item for item in feed if fresh(item) and len(item["evidence"]) >= 320]
     options = [feed[rank] for rank in range(3) for feed in feeds if len(feed) > rank]
     if not options:
-        raise RuntimeError("No eligible news from the last seven days. No post sent.")
-    # A one-sentence teaser is rarely enough to support an engineering post.
-    # Keep the model input small enough for two passes on the free tier.
-    detailed = [item for item in options if len(item["evidence"]) >= 400]
-    return (detailed or options)[:4]
+        raise RuntimeError("No fresh, sufficiently detailed source. No post sent.")
+    return options[:3]

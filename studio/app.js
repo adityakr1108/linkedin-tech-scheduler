@@ -353,7 +353,7 @@ async function modify(key){
         panel.querySelector('.note').textContent='Approval withdrawn. Review and approve again before publishing.';
         render();
       }
-      const result=await api('generate',{notes:$('notes').value,topic:postTopic(),style:$('writingStyle').value});
+      const result=await api('generate',{id:p?.id,notes:$('notes').value,topic:postTopic(),style:$('writingStyle').value});
       undoText=$('body').value||null;
       dirty=true;
       $('body').value=result.body;updatePreview(result.body);
