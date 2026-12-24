@@ -51,6 +51,13 @@ def api(url, secret, data=None, method=None):
             return json.load(response)
     except HTTPError as exc:
         hint = ""
+        if url == REVIEW:
+            try:
+                problem = json.load(exc).get("error", "")
+                if re.fullmatch(r"[A-Za-z0-9 .,]+|Resend \d{3} [a-z_]+", problem):
+                    hint = " " + problem[:100]
+            except (ValueError, AttributeError, TypeError):
+                pass
         if secret == "LINKEDIN_ACCESS_TOKEN" and exc.code in (401, 403):
             hint = " Check token expiry and openid, profile, w_member_social scopes."
         if exc.code == 429:
