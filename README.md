@@ -11,7 +11,7 @@ The workflow starts at 03:30 UTC. GitHub can delay or drop a scheduled run. Gene
 
 ## One-time setup
 
-1. Create a [Groq API key](https://console.groq.com/keys) on the Free plan. The workflow uses two requests to `openai/gpt-oss-120b` per draft. [Review Groq quotas](https://console.groq.com/docs/rate-limits).
+1. Create a [Groq API key](https://console.groq.com/keys) on the Free plan. The workflow uses two requests to `openai/gpt-oss-120b` per draft, with one extra request if the first draft fails formatting checks. [Review Groq quotas](https://console.groq.com/docs/rate-limits).
 2. Create or select an app in [LinkedIn Developers](https://www.linkedin.com/developers/apps). Complete any Page association or verification LinkedIn requests using a Page you manage. The target for this workflow remains your personal profile. Under **Products**, request **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect**. Wait for both to be available under Auth. [Share API](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) · [OpenID Connect](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2)
 3. Open the [LinkedIn token generator](https://www.linkedin.com/developers/tools/oauth/token-generator). Choose that app and the member authorization flow (3-legged OAuth). Select `openid`, `profile` and `w_member_social`. Sign in as the intended author, authorize the app and note the expiry. Copy the **access token**. [LinkedIn instructions](https://learn.microsoft.com/en-us/linkedin/shared/authentication/developer-portal-tools)
 4. Open [Actions secrets](https://github.com/adityakr1108/linkedin-tech-scheduler/settings/secrets/actions). Use **New repository secret** twice.
@@ -27,6 +27,7 @@ The workflow starts at 03:30 UTC. GitHub can delay or drop a scheduled run. Gene
 
 ## Maintenance
 
+- The private preview log includes the connected profile name, member ID and reviewed draft, matching the run summary. Keep the repository private.
 - To pause, delete the `PUBLISH_AS` variable. Cancel any in-progress run separately. Manual previews still work.
 - Renew the LinkedIn access token before its displayed expiry, typically 60 days. Replace the existing secret and run another preview. [LinkedIn token lifetime and refresh eligibility](https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens)
 - Check **Actions** for results. Each successful publication has a LinkedIn confirmation in its summary. A missing source, declined draft, invalid token, identity mismatch or failed reservation prevents publication. A successful preview does not test the live post endpoint.

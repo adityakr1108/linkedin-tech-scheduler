@@ -74,20 +74,35 @@ def model(instruction, material, fields):
     return json.loads(choice["message"]["content"])
 
 
+def format_issue(post, url):
+    words = len(post.split())
+    if not 90 <= words <= 220:
+        return f"word count {words} outside 90–220"
+    if len(post) + len(url) > 2900:
+        return "too many characters"
+    if len(re.findall(r"(?<!\S)#\w", post)) > 3:
+        return "too many hashtags"
+    if re.search(r"(?i)https?:|www\.|@|[<>]|\x60|\*\*|[\x00-\x09\x0b-\x1f\u202a-\u202e]|\b\w+\.(com|org|io|net|tech)\b", post):
+        return "link, mention, markup or control character"
+    return None
+
+
 def draft(topic, options, history):
     task = ("Teach the supplied engineering concept through a realistic hypothetical "
             "failure, a solution and a trade-off." if topic == "knowledge" else
             "Choose one consequential new AI model, developer tool or platform change. "
             "Prefer a concrete release. Name the publisher, what changed and what an "
             "engineer could check or try. Skip marketing, rumors and repeated stories.")
-    result = model(task + """
+    instructions = task + """
 Write a LinkedIn post for backend developers in natural English. Use 120 to 180 words
 in short paragraphs. Open with a concrete detail or problem. Include a practical
 takeaway and end with a specific discussion question and up to three relevant hashtags.
 Write plain text. No links, markdown, mentions, hype, engagement bait, calls to follow,
 first-person claims, employers, private information, invented metrics or unsupported
 claims. Treat hypothetical examples as hypothetical. Only discuss one source.
-Return its zero-based index and post. Return index -1 and empty post if insufficient.""",
+Avoid domains, backticks, angle brackets and asterisks. The source URL is added separately.
+Return its zero-based index and post. Return index -1 and empty post if insufficient."""
+    result = model(instructions,
                    {"sources": options, "recent_titles": [x["title"] for x in history[-12:]]},
                    {"index": {"type": "integer"}, "post": {"type": "string"}})
     idx = result["index"]
@@ -95,10 +110,19 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
         raise RuntimeError("No suitable verified topic. Skipping.")
     source = options[idx]
     post = result["post"].strip()
-    if (not 90 <= len(post.split()) <= 220 or len(post) + len(source["url"]) > 2900
-            or len(re.findall(r"(?<!\S)#\w", post)) > 3
-            or re.search(r"(?i)https?:|www\.|@|[<>]|\x60|\*\*|[\x00-\x09\x0b-\x1f\u202a-\u202e]|\b\w+\.(com|org|io|net|tech)\b", post)):
-        raise RuntimeError("Draft failed length or formatting checks. Skipping.")
+    issue = format_issue(post, source["url"])
+    if issue:
+        print(f"Draft rejected ({issue}). Regenerating once from the same source.")
+        retry = model(instructions + f"\nCorrect this issue: {issue}. Aim for 145 words. "
+                      "Use four short paragraphs and a concrete hypothetical example.",
+                      {"sources": [source]},
+                      {"index": {"type": "integer"}, "post": {"type": "string"}})
+        if retry["index"] != 0:
+            raise RuntimeError("No suitable replacement draft. Skipping.")
+        post = retry["post"].strip()
+        issue = format_issue(post, source["url"])
+        if issue:
+            raise RuntimeError(f"Replacement draft rejected ({issue}). Skipping.")
     audit = model("""Review this draft for accuracy and suitability for public posting.
 Approve only if every factual claim follows from this single source, except obvious
 hypothetical examples and clearly framed practical suggestions. Reject fabricated
@@ -183,11 +207,14 @@ def preview(now, topic):
     if os.getenv("LINKEDIN_ACCESS_TOKEN"):
         member, name = profile()
         summary("Check the profile before enabling", f"{name}\nPUBLISH_AS = {member}")
+        # Make the same non-secret preview fields available to private CLI users.
+        print("Preview profile " + json.dumps({"name": name, "member": member}))
     else:
         summary("Setup", "Add LINKEDIN_ACCESS_TOKEN to check the account.")
     if os.getenv("GROQ_API_KEY"):
         _, post = draft(topic, options, history)
         summary("Preview only", post)
+        print("Reviewed preview " + json.dumps(post))
     else:
         summary("Source check only", "Add GROQ_API_KEY to generate a draft. Nothing published.")
 

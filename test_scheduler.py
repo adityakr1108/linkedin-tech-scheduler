@@ -60,6 +60,7 @@ class TestSources(TestCase):
 @patch.dict(os.environ, ENV, clear=True)
 class TestPublishing(TestCase):
     def setUp(self):
+        self.enterContext(patch("builtins.print"))
         self.api = self.enterContext(patch("scheduler.api"))
         self.enterContext(patch("scheduler.summary"))
         self.api.side_effect = [{"sub": "member123"}, history([]),
@@ -110,11 +111,31 @@ class TestPublishing(TestCase):
         self.assertEqual(self.api.call_count, 1)
 
     def test_invalid_or_unapproved_draft(self):
-        for idx, body in ((2, POST), (0, POST + " https://example.com"), (0, POST), (-1, "")):
+        for idx, body in ((2, POST), (0, POST), (-1, "")):
             self.api.side_effect = [result({"index": idx, "post": body}),
                                     result({"approved": False, "reason": "unsupported claim"})]
             with self.assertRaises(RuntimeError):
                 app.draft("knowledge", OPTIONS, [])
+
+    def test_retry_uses_one_source_and_still_reviews(self):
+        self.api.side_effect = [result({"index": 1, "post": "Too short"}),
+                                result({"index": 0, "post": POST}), result({"approved": True})]
+        source, post = app.draft("news", [{"title": "Other"}, OPTIONS[0]], [])
+        self.assertEqual(source, OPTIONS[0])
+        self.assertIn(POST, post)
+        retry_input = self.api.call_args_list[1].args[2]["messages"][1]["content"]
+        self.assertEqual(json.loads(retry_input)["sources"], OPTIONS)
+        self.assertEqual(self.api.call_count, 3)
+
+    def test_bad_retry_never_reserves_or_posts(self):
+        for body in ("Too short", POST + " https://example.com", POST + " **bold**"):
+            self.api.reset_mock()
+            self.api.side_effect = [{"sub": "member123"}, history([]),
+                                    result({"index": 0, "post": body}),
+                                    result({"index": 0, "post": body})]
+            with self.assertRaisesRegex(RuntimeError, "Replacement draft rejected"):
+                app.publish(MON)
+            self.assertEqual(self.api.call_count, 4)
 
     def test_failed_reservation_blocks_publication(self):
         self.api.side_effect = [{"sub": "member123"}, history([]), result({"index": 0, "post": POST}),
