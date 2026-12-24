@@ -1,6 +1,6 @@
 import {typeName as name,typeOptions,typeHint} from './post-types.js';
 import {drawVisual,snapshot} from './visual.js';
-import {defaults,weekdays} from './plan.js';
+import {defaults,weekdays,publishAt,publishMinutes,displayTime,draftMinutes} from './plan.js';
 import {openSchedule} from './schedule-ui.js';
 import {Users} from 'lucide';
 import { formatPost, styles } from './post.js';
@@ -21,12 +21,15 @@ const square=(id,title,symbol)=>'<button type="button" data-do="'+id+'" class="s
 let posts=[], route='calendar', month, today, skew=0, notice, session=false, waiting=false, checking=false;
 const now=()=>Date.now()+skew;
 const dayMs=86400000, iso=n=>new Date(n).toISOString().slice(0,10);
-const at=day=>Date.parse(day+'T09:00:00+05:30');
+// Calendar math uses the date only, even for slots before 05:30 IST.
+const at=day=>Date.parse(day+'T00:00:00Z');
+const due=day=>byDate(day)?.deadline??publishAt(day,plan);
+const timed=p=>p?displayTime(Math.floor((p.deadline+19800000)%86400000/60000)):displayTime(publishMinutes(plan));
 const dateString=(day,fmt={weekday:'short',day:'numeric',month:'short'})=>new Date(at(day)).toLocaleDateString('en-GB',{...fmt,timeZone:'Asia/Kolkata'});
 let plan=defaults(true);
 const topic=day=>plan.paused?undefined:plan.days[new Date(at(day)).getUTCDay()]?.topic;
 const scheduleLabel=()=>plan.paused?'Scheduler paused · Automatic drafts and publishing are off.':
-  'Drafts at 8 AM IST · '+[1,2,3,4,5,6,0].filter(i=>plan.days[i]).map(i=>weekdays[i].slice(0,3)).join(', ')+' · Approved posts at 9 AM';
+  'Drafts at '+displayTime(draftMinutes(plan))+' IST · '+[1,2,3,4,5,6,0].filter(i=>plan.days[i]).map(i=>weekdays[i].slice(0,3)).join(', ')+' · Approved posts at '+timed();
 
 const short=t=>t==='news'?'News':name(t);
 const isOpen=p=>p.deadline>now()&&['approved','pending'].includes(p.state);
@@ -36,7 +39,7 @@ function slotDates(limit=60){
   const days=[];
   for(let i=0;days.length<limit&&i<366;i++){
     const day=iso(at(today)+i*dayMs);
-    if((topic(day)||byDate(day))&&at(day)>now()&&at(day)<=now()+366*dayMs) days.push(day);
+    if((topic(day)||byDate(day))&&due(day)>now()&&due(day)<=now()+366*dayMs) days.push(day);
   }
   return days;
 }
@@ -115,18 +118,18 @@ function render(){
     '<a class="navitem" href="/beta/members">'+icon(Users,17)+'Members</a></nav></div>'+
     '<div class="profile">'+avatar+'<span>Aditya Kumar<small>Owner</small></span>'+square('logout','Sign out',LogOut)+'</div></aside>'+
     '<button aria-label="Close navigation" class="shade" data-do="menu"></button><main class="main"><div class="crumb"><div class="mobileMenu">'+square('menu','Open navigation',Menu)+'</div><span>Studio</span>'+icon(ChevronRight,14)+'<strong>'+views[route][0]+'</strong><div class="tools">'+icon(Clock3,15)+' <span>India Standard Time</span> IST '+square('refresh','Refresh posts',RefreshCw)+'</div></div>'+
-    '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?scheduleLabel():({queue:'Review drafts before the 9:00 AM publishing window.',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Practice reviews expire after one hour and can never publish.'}[route]))+'</p></div>'+
+    '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?scheduleLabel():({queue:'Approve each draft before its publishing time (IST).',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Practice reviews expire after one hour and can never publish.'}[route]))+'</p></div>'+
     '<div class="actions">'+button('generate','Generate with AI',Sparkles,'secondary')+button('new','New post',Plus,'primary')+'</div></header>'+
     (calendar?calendarView():postList())+'</section></main></div>';
   if(!calendar){$('search').oninput=filter;filter()}
 }
 function calendarView(){
   const first=at(month), start=first-((new Date(first).getUTCDay()+6)%7)*dayMs;
-  const next=Date.UTC(+month.slice(0,4),+month.slice(5,7),1,3,30);
+  const next=Date.UTC(+month.slice(0,4),+month.slice(5,7),1);
   const weeks=Math.ceil((next-start)/(dayMs*7));
   let cells='';
   for(let i=0;i<weeks*7;i++){
-    const day=iso(start+i*dayMs), p=byDate(day), kind=topic(day), future=at(day)>now();
+    const day=iso(start+i*dayMs), p=byDate(day), kind=topic(day), future=due(day)>now();
     const free=future&&!p&&slot(day);
     const cls='cell '+(day===today?'today ':'')+(day.slice(0,7)!==month.slice(0,7)?'other ':'')+(p||free?'enabled':'');
     const tag=p||(free&&kind)?'<span class="event '+(p?'real '+state(p).toLowerCase():kind==='news'?'news':'knowledge')+'">'+(p?icon(state(p)==='Pending'?Clock3:state(p)==='Rejected'?X:Check,13):'<i></i>')+'<span>'+(p?state(p):short(kind))+'</span></span>':'';
@@ -139,12 +142,12 @@ function calendarView(){
     '<footer><span class="key knowledge"><i></i>Planned</span><span class="key news"><i></i>Tech news</span><span class="key approved"><i></i>Approved</span></footer></section>'+
     '<aside class="rail"><section class="card upcoming"><h2>Up next</h2>'+(plan.paused?'<p>On hold until you resume the scheduler.</p>':'')+upcoming.map(day=>{
       const p=byDate(day), t=p?.topic||topic(day);
-      return '<button class="uprow" data-do="'+(p?'post:'+p.id:'new:'+day)+'"><span class="datebox">'+dateString(day,{month:'short'})+'<b>'+Number(day.slice(-2))+'</b></span><span class="upinfo">'+topicTag(t)+'<small>'+dateString(day,{weekday:'short'})+' · 9:00 AM</small>'+(p?chip(p):'')+'</span>'+icon(ChevronRight,16)+'</button>';
+      return '<button class="uprow" data-do="'+(p?'post:'+p.id:'new:'+day)+'"><span class="datebox">'+dateString(day,{month:'short'})+'<b>'+Number(day.slice(-2))+'</b></span><span class="upinfo">'+topicTag(t)+'<small>'+dateString(day,{weekday:'short'})+' · '+timed(p)+'</small>'+(p?chip(p):'')+'</span>'+icon(ChevronRight,16)+'</button>';
     }).join('')+'</section><section class="card reviewbox"><h2>Review queue <span>'+pending.length+'</span></h2>'+
     (pending.length?'<p>'+esc(pending[0].body.slice(0,100))+'…</p>'+button('view:queue','Review drafts',ArrowRight,'secondary compact'):
       '<p>No posts waiting for approval.</p>')+'</section></aside></div>';
 }
-function slot(day){return at(day)<=now()+366*dayMs}
+function slot(day){return due(day)<=now()+366*dayMs}
 function postList(){
   return '<section class="card list"><label class="search">'+icon(Search)+'<input type="search" id="search" aria-label="Search posts" placeholder="Search posts"></label><div id="rows"></div></section>';
 }
@@ -153,7 +156,7 @@ function filter(){
   const list=posts.filter(p=>(route==='tests'?p.test:!p.test&&(route==='all'||state(p)===({queue:'Pending',scheduled:'Scheduled',published:'Published'}[route])))&&(p.body+' '+p.day+' '+name(p.topic)).toLowerCase().includes(q));
   if(['queue','scheduled'].includes(route))list.reverse();
   $('rows').innerHTML=list.map(p=>'<button class="row" data-do="post:'+esc(p.id)+'">'+
-    '<span class="details">'+topicTag(p.topic)+'<strong>'+esc(p.body.slice(0,125))+'</strong><small>'+dateString(p.day,{day:'numeric',month:'short',year:'numeric'})+(p.test?' · Test':' · 9:00 AM IST')+' · v'+p.version+'</small></span>'+chip(p)+icon(ChevronRight)+'</button>').join('')||
+    '<span class="details">'+topicTag(p.topic)+'<strong>'+esc(p.body.slice(0,125))+'</strong><small>'+dateString(p.day,{day:'numeric',month:'short',year:'numeric'})+(p.test?' · Test':' · '+timed(p)+' IST')+' · v'+p.version+'</small></span>'+chip(p)+icon(ChevronRight)+'</button>').join('')||
     '<div class="empty">'+icon(q?Search:FileText,32)+'<h2>'+(q?'No matches':({queue:'Your queue is clear',scheduled:'No approved posts yet',published:'No publications yet',tests:'No active tests',all:'No posts yet'}[route]))+'</h2><p>'+(q?'Try a different word.':route==='tests'?'Run test-email in GitHub Actions to preview an email.':'Open the calendar to plan your next post.')+'</p>'+button('view:calendar','Open calendar',CalendarDays,'secondary')+'</div>';
 }
 
@@ -179,8 +182,8 @@ function composer(writer){
 }
 
 function dateControls(){
-  const min=iso(at(today)+(at(today)<=now()?dayMs:0)),max=iso(now()+366*dayMs);
-  return '<div class="schedule"><label>Post date · 9 AM IST<input type="date" id="day" required min="'+min+'" max="'+max+'" value="'+selectedDate+'"></label>'+
+  const min=iso(at(today)+(publishAt(today,plan)<=now()?dayMs:0)),max=iso(now()+19800000+366*dayMs);
+  return '<div class="schedule"><label>Post date · '+timed()+' IST<input type="date" id="day" required min="'+min+'" max="'+max+'" value="'+selectedDate+'"></label>'+
     '<label>Post type<select id="kind">'+typeOptions()+'</select></label></div>';
 }
 function postTopic(){return $('kind')?.value||editingPost?.topic||topic(selectedDate)||'knowledge'}
@@ -293,7 +296,7 @@ function openPost(p=null,day='',writer=false,edit=false){
   const choose=dateControls();
   panel.innerHTML='<div class="paneltitle"><h2>'+title+'</h2>'+square('close','Close',X)+'</div>'+
     '<div class="paneTabs">'+button('compose',editable?'Write':'Details',PenLine)+button('show','Preview',Globe2)+'</div>'+
-    '<div class="split"><div class="formside">'+(p&&(!editable||p.test)?'<div class="line">'+topicTag(p.topic)+chip(p)+'</div><h3>'+dateString(p.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</h3><p>'+(p.test?'Test only · Cannot publish':'9:00 AM IST · Version '+p.version)+'</p>':choose)+
+    '<div class="split"><div class="formside">'+(p&&(!editable||p.test)?'<div class="line">'+topicTag(p.topic)+chip(p)+'</div><h3>'+dateString(p.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</h3><p>'+(p.test?'Test only · Cannot publish':timed(p)+' IST · Version '+p.version)+'</p>':choose)+
     (editable||p.state==='pending'?artPicker():'')+
     (editable?composer(writer)+'<p class="note">'+(p?.state==='approved'?'Saving clears your approval. ':'')+'Check the preview and save before approving. Verify any AI-generated claims.</p>':
     (p.state==='pending'?'<canvas id="thumbnail" width="900" height="570" aria-hidden="true" hidden></canvas>':'')+
@@ -355,7 +358,7 @@ async function modify(key){
   if(key==='reject'&&!confirm('Reject this post? This decision is final for this slot.'))return;
   if(key==='write'&&$('notes').value.trim().length<15){$('feedback').textContent='Add at least 15 characters of source notes.';return}
   if(key==='write'&&$('body').value.trim()&&!confirm(p?.state==='approved'?'Withdraw approval now and generate a new draft? You will need to approve again even if generation fails.':'Replace the editor text with a new draft? The saved version will stay unchanged until you save.'))return;
-  if(key==='approve'&&!p.test&&!confirm('Approve this post '+($('artMode').value==='none'?'without an image':'with the previewed image')+' for '+dateString(p.day)+' at 9 AM IST?'))return;
+  if(key==='approve'&&!p.test&&!confirm('Approve this post '+($('artMode').value==='none'?'without an image':'with the previewed image')+' for '+dateString(p.day)+' at '+timed(p)+' IST?'))return;
   waiting=true;
   const buttons=panel.querySelectorAll('button,textarea,select,input');
   buttons.forEach(b=>b.disabled=true);
@@ -391,7 +394,7 @@ async function modify(key){
     render();
     if(key==='save'){openPost(row);$('feedback').textContent='Saved for review. Approval required.'}
     else panel.close();
-    if(key!=='save')notify(({save:'Draft saved. Approval required.',approve:row.test?'Practice approval recorded.':'Post approved for 9 AM IST.',reject:'Post rejected.',withdraw:'Approval withdrawn.'})[key]);
+    if(key!=='save')notify(({save:'Draft saved. Approval required.',approve:row.test?'Practice approval recorded.':'Post approved for '+timed(row)+' IST.',reject:'Post rejected.',withdraw:'Approval withdrawn.'})[key]);
   }catch(e){if(panel.open)$('feedback').textContent=e.message;else notify(e.message)}
   finally{waiting=false;buttons.forEach(b=>b.disabled=false)}
 }

@@ -1,9 +1,8 @@
 name: LinkedIn tech posts
 on:
   schedule:
-    # Check for custom dates daily. Only Monday and Thursday generate new drafts.
-    - cron: '30 2 * * *'
-    - cron: '10 3 * * *'
+    # Check Studio for this hour's review and approved publishing slots.
+    - cron: '10 * * * *'
   workflow_dispatch:
     inputs:
       topic:
@@ -24,7 +23,7 @@ permissions:
 
 jobs:
   draft:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.schedule == '30 2 * * *' && vars.PUBLISH_AS != '' && github.run_attempt == 1))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -32,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest -v
-      - name: Prepare for review or run a private test
+      - name: Run a private test
         env:
           TOPIC: ${{ inputs.topic }}
           MODE: ${{ inputs.mode }}
@@ -42,27 +41,26 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            python3 scheduler.py prepare
-          elif [[ "$MODE" == test-email ]]; then
+          if [[ "$MODE" == test-email ]]; then
             python3 scheduler.py test-email "$TOPIC"
           else
             python3 scheduler.py preview "$TOPIC"
           fi
 
-  publish:
-    if: github.event_name == 'schedule' && github.event.schedule == '10 3 * * *' && github.ref == 'refs/heads/main' && vars.PUBLISH_AS != '' && github.run_attempt == 1
+  timeline:
+    if: github.event_name == 'schedule' && github.event.schedule == '10 * * * *' && github.ref == 'refs/heads/main' && vars.PUBLISH_AS != '' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - run: python3 -m unittest -v
-      - name: Wait until 9 AM IST and publish only a claimed approval
+      - name: Prepare drafts and publish only claimed approvals at their saved times
         env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           SCHEDULE: ${{ github.event.schedule }}
           PUBLISH_AS: ${{ vars.PUBLISH_AS }}
           REVIEW_TOKEN: ${{ secrets.REVIEW_TOKEN }}
           LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
-        run: python3 scheduler.py publish
+        run: python3 scheduler.py tick

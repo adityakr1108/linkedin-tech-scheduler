@@ -10,7 +10,7 @@ import sources
 
 MON = datetime(2026, 12, 28, 3, 30, tzinfo=timezone.utc)
 THU = MON.replace(day=31)
-ENV = {"SCHEDULE": "10 3 * * *", "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
+ENV = {"SCHEDULE": app.CRON, "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": app.REPO,
        "PUBLISH_AS": "member123", "GROQ_API_KEY": "mock", "LINKEDIN_ACCESS_TOKEN": "mock"}
 POST = ("An example of a retried request with a stable key. " * 10).strip() + (
@@ -46,12 +46,12 @@ class TestSources(TestCase):
         self.assertEqual(app.prepare_post("news", POST), POST)
 
     def test_slots(self):
-        self.assertEqual(app.slot(MON), ("2026-12-28", "knowledge"))
-        self.assertEqual(app.slot(THU), ("2026-12-31", "news"))
-        self.assertEqual(app.slot(MON.replace(day=29)), ("2026-12-29", "custom"))
+        self.assertEqual(app.slot(MON,MON), ("2026-12-28", "knowledge"))
+        self.assertEqual(app.slot(THU,THU), ("2026-12-31", "news"))
+        self.assertEqual(app.slot_key(MON.replace(day=29)), ("2026-12-29", "custom"))
         for time in (MON.replace(minute=29), THU.replace(hour=7)):
             with self.assertRaises(RuntimeError):
-                app.slot(time)
+                app.slot(time,MON)
 
     def test_reject_bad_sources(self):
         def rss(url, date):
@@ -97,34 +97,42 @@ class TestSources(TestCase):
 @patch.dict(os.environ, ENV, clear=True)
 class TestPublishing(TestCase):
     def setUp(self):
+        def times():
+            target=self.clock.now.return_value
+            return dict(configured=False, paused=False, deadline=int(target.timestamp()*1000),
+                        reviewAt=int(target.timestamp()*1000)-3600000)
         self.plan = self.enterContext(patch("scheduler.live_plan", return_value={"configured": False, "paused": False}))
         self.enterContext(patch("builtins.print"))
         self.api = self.enterContext(patch("scheduler.api"))
         self.enterContext(patch("scheduler.summary"))
         self.clock = self.enterContext(patch("scheduler.datetime"))
         self.clock.now.return_value = MON
+        self.clock.fromtimestamp.side_effect = datetime.fromtimestamp
+        self.plan.return_value = times()
         self.api.side_effect = [{"sub": "member123"}, {"approved": True, "version": 3, "body": POST},
                                 "urn:li:share:123", {"ok": True}]
 
     def test_pause_precedes_author_ai_reminders_and_publish(self):
         self.plan.return_value = {"paused": True}
         app.publish(MON)
-        with patch.dict(os.environ, SCHEDULE="30 2 * * *"):
+        with patch.dict(os.environ, SCHEDULE=app.CRON):
             app.send_for_review(MON.replace(hour=2))
         self.api.assert_not_called()
 
     def test_pause_during_generation_skips_next_model_call(self):
         self.plan.return_value = dict(paused=True)
-        with patch.dict(os.environ, SCHEDULE="30 2 * * *"), self.assertRaisesRegex(RuntimeError, "paused"):
+        with patch.dict(os.environ, SCHEDULE=app.CRON), self.assertRaisesRegex(RuntimeError, "paused"):
             app.model("Review", {}, {})
         self.api.assert_not_called()
 
     def test_configured_nonstandard_day(self):
         rule = dict(topic="project", context="notes", notes="I made an app for planning posts.",
                     style="brief", perspective="Writers", prompt="Explain the project.")
-        self.plan.return_value = dict(paused=False, configured=True, rule=rule, revision="v2")
+        self.plan.return_value = dict(paused=False, configured=True, rule=rule, revision="v2",
+                                      reviewAt=int(MON.replace(day=29,hour=2).timestamp()*1000),
+                                      deadline=int(MON.replace(day=29).timestamp()*1000))
         self.api.side_effect = [{"sub":"member123"}, {"reserved":False}, {"history":[]}, {"sent":True}]
-        with patch.dict(os.environ, SCHEDULE="30 2 * * *"), patch("scheduler.model",
+        with patch.dict(os.environ, SCHEDULE=app.CRON), patch("scheduler.model",
                 side_effect=[{"post":"I made a post planner."}, {"approved":True}]) as model:
             app.send_for_review(MON.replace(day=29,hour=2))
         payload = self.api.call_args_list[-1].args[2]
@@ -134,11 +142,47 @@ class TestPublishing(TestCase):
         self.assertIn("55–90", model.call_args_list[0].args[0])
 
     def test_off_day_skips_default_draft(self):
-        self.plan.return_value = dict(paused=False, configured=True, rule=None)
+        self.plan.return_value = dict(paused=False, configured=True, rule=None,
+                                      reviewAt=int(MON.replace(hour=2).timestamp()*1000),
+                                      deadline=int(MON.timestamp()*1000))
         self.api.side_effect = [{"sub":"member123"}, {"reserved":False}]
-        with patch.dict(os.environ, SCHEDULE="30 2 * * *"):
+        with patch.dict(os.environ, SCHEDULE=app.CRON):
             app.send_for_review(MON.replace(hour=2))
         self.assertEqual(self.api.call_count, 2)
+
+    def test_custom_clock_keeps_slot_and_checks_minute(self):
+        target = MON.replace(hour=15, minute=43)
+        self.plan.return_value = dict(paused=False, configured=True, deadline=int(target.timestamp()*1000))
+        self.clock.now.return_value = target
+        app.publish(target)
+        self.assertEqual(self.api.call_args_list[1].args[2]["day"], "2026-12-28")
+        with self.assertRaises(RuntimeError):
+            app.publish(target.replace(minute=44))
+
+    def test_custom_review_time(self):
+        target = MON.replace(hour=0,minute=15)
+        self.plan.return_value = dict(paused=False, configured=True, rule=None,
+                                      reviewAt=int(target.timestamp()*1000),deadline=int(MON.timestamp()*1000))
+        self.api.side_effect = [{"sub":"member123"}, {"reserved":True,"sent":True}]
+        with self.assertRaises(RuntimeError):
+            app.send_for_review(target.replace(minute=14))
+        self.api.assert_not_called()
+        app.send_for_review(target)
+        self.assertEqual(self.api.call_args_list[-1].args[2]["action"], "remind")
+
+    def test_timeline_over_midnight_waits_and_rechecks(self):
+        now = MON.replace(hour=18,minute=10)
+        self.clock.fromtimestamp.side_effect = datetime.fromtimestamp
+        self.clock.now.return_value = now
+        events = [{"kind":"prepare","at":int(now.replace(minute=35).timestamp()*1000)},
+                  {"kind":"publish","at":int(now.replace(minute=57).timestamp()*1000)},
+                  {"kind":"publish","at":int(now.replace(hour=19,minute=20).timestamp()*1000)}]
+        self.api.side_effect = [{"events":events},{"events":events},{"events":[]}]
+        with patch("scheduler.time.sleep") as wait, patch("scheduler.send_for_review") as send, patch("scheduler.publish") as pub:
+            app.tick(now)
+            self.assertEqual(wait.call_args_list[0].args[0],1500)
+            send.assert_called_once()
+            pub.assert_not_called()
 
     def test_scheduled(self):
         app.publish(MON)
@@ -154,6 +198,7 @@ class TestPublishing(TestCase):
 
     def test_thursday(self):
         self.clock.now.return_value = THU
+        self.plan.return_value["deadline"]=int(THU.timestamp()*1000)
         app.publish(THU)
         self.assertEqual(self.api.call_args_list[1].args[2]["topic"], "news")
 
@@ -170,13 +215,13 @@ class TestPublishing(TestCase):
 
     def test_live_prepare(self):
         self.api.side_effect = [{"sub": "member123"}, {"reserved":False}, {"history":[]}, {"sent":True}]
-        with patch.dict(os.environ, SCHEDULE="30 2 * * *"), patch("scheduler.reviewed_draft",return_value=(OPTIONS[0],POST)):
+        with patch.dict(os.environ, SCHEDULE=app.CRON), patch("scheduler.reviewed_draft",return_value=(OPTIONS[0],POST)):
             app.send_for_review(MON.replace(hour=2))
         self.assertFalse(self.api.call_args_list[-1].args[2]["test"])
 
     def test_prepared_studio_slot_skips_generation(self):
         self.api.side_effect = [{"sub":"member123"}, {"reserved":True,"sent":True}]
-        with patch.dict(os.environ, SCHEDULE="30 2 * * *"):
+        with patch.dict(os.environ, SCHEDULE=app.CRON):
             app.send_for_review(MON.replace(hour=2))
         self.assertEqual(self.api.call_count,2)
         self.assertEqual(self.api.call_args_list[1].args[2]["action"],"remind")
@@ -296,13 +341,15 @@ class TestPublishing(TestCase):
             app.publish(MON)
         self.assertEqual(self.api.call_count, 2)
     def test_no_extra_auto_posts(self):
+        self.plan.return_value.update(reviewAt=int(MON.replace(day=29,hour=2).timestamp()*1000),deadline=int(MON.replace(day=29).timestamp()*1000))
         self.api.side_effect = [{"sub":"member123"}, {"reserved":False}]
-        with patch.dict(os.environ, SCHEDULE="30 2 * * *"):
+        with patch.dict(os.environ, SCHEDULE=app.CRON):
             app.send_for_review(MON.replace(day=29,hour=2))
         self.assertEqual(self.api.call_count,2)
 
     def test_custom_image_post(self):
         today=MON.replace(day=29)
+        self.plan.return_value["deadline"]=int(today.timestamp()*1000)
         self.clock.now.return_value=today
         asset="urn:li:digitalmediaAsset:xyz"
         self.api.side_effect=[{"sub":"member123"},{"approved":True,"version":2,"visual":"fixture","body":POST},

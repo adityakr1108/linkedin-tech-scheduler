@@ -8,7 +8,7 @@ Open **Scheduler** from the owner sidebar or next to **New post** on a member ca
 
 Members start paused. **Enable schedule** opts into private drafts at the selected hour in India, even after signing out. Only **Publish now** shares a member post. Existing posts, revoked accounts and repeated triggers for the same date are skipped. The scheduler shows the most recent attempt. Member generation shares the hourly AI limit.
 
-The owner keeps the 8 AM IST review and 9 AM IST publication windows. Weekday selections control draft generation. Existing manual slots still get reminders and can publish with approval. Pausing also blocks reminders and new publication claims for all dates. Resume before the relevant run to use a pending slot.
+In **Scheduler → Review & publishing**, the owner chooses when to prepare the draft and when to publish an approved version. Both times are in IST on the same day, with defaults of 8 AM and 9 AM. Approval stays manual. Allow time for AI generation and email delivery. Set changes at least 70 minutes before the first affected event so the next hourly check can pick them up. Existing drafts retain their deadline until edited and saved again. Weekday selections control draft generation. Existing manual slots still get reminders and can publish with approval. Pausing also blocks reminders and new publication claims for all dates. Resume before the relevant run to use a pending slot.
 
 Apply `studio/schedules.sql` after the beta tables and before upgrading the portfolio API, Actions runner and Studio Worker. The owner and member schedules use separate tables in the shared D1 database.
 
@@ -34,10 +34,10 @@ By default, Monday teaches an engineering lesson and Thursday covers a recent te
 
 Use the owner Gmail address and enter the eight-digit sign-in code in the same browser within ten minutes. Each code works once. Sessions last twelve hours. Sign out on shared devices.
 
-- Select any upcoming date in **Calendar**, or choose **New post** and set the date. All posts run at 9 AM IST. Your scheduler controls recurring drafts. You can add a manual post on any open date. Moving a draft clears its approval and expires the earlier email link. **Generate with AI** uses the notes you paste. Include source text for news because the writer does not fetch URLs.
+- Select any upcoming date in **Calendar**, or choose **New post** and set the date. The date picker shows the current publication time in IST. Your scheduler controls recurring drafts. You can add a manual post on any open date. Moving a draft clears its approval and expires the earlier email link. **Generate with AI** uses the notes you paste. Include source text for news because the writer does not fetch URLs.
 - **Auto** draws a diagram for recognized engineering topics and a branded headline cover for other topics and news. You can select **Headline cover** or **Text only**. View the image in Studio or on the private page linked from the review email. Approval stores the exact PNG shown. Upload failure stops the post. Older text-only approvals stay text-only.
 - Check the LinkedIn preview, select **Save for review**, then **Approve** to schedule that exact version. Saving an edit or regenerating an approved post clears approval. **Withdraw approval** returns a scheduled post to the review queue.
-- Each date holds one post. At 8 AM the scheduler requests a reminder for a saved draft instead of generating another one. Rejecting a draft permanently skips that slot. An approved post can publish only while the scheduler is active.
+- Each date holds one post. At your review time the scheduler requests a reminder for a saved draft instead of generating another one. Rejecting a draft permanently skips that slot. An approved post can publish only while the scheduler is active.
 - **Published** tracks confirmations received by this scheduler. Check LinkedIn before retrying an unconfirmed post. **Test drafts** are separate and cannot publish.
 
 ### Maintaining Studio
@@ -56,17 +56,17 @@ From `studio/` run `npm ci`, `npm test` and `npm run deploy` with an authorized 
 
 ## Your inbox
 
-- At 8 AM IST GitHub Actions starts preparing the post. The review email goes through Resend to contact@adityakr1108.tech. GitHub may start late.
+- At the selected review time GitHub Actions starts preparing the post. The review email goes through Resend to contact@adityakr1108.tech. GitHub may start late.
 - Open a button in the message to see the current draft on adityakr1108.tech. Anyone with this link can act on it. Keep it private. Opening a link never approves anything.
 - **Approve** confirms the displayed version for publication. Wait for the page to show **approved**.
 - **Edit** lets you change the entire text, including the source link. Choose **Save for review**, check your final text and approve again. Closing without saving leaves the previous status unchanged.
 - **Regenerate** asks Workers AI for a fresh version using the same evidence. It clears any existing approval first. If the new text fails review, the previous text remains pending. Check the new text on the page and approve again. Up to five requests per email.
-- **Reject** permanently skips that draft. Ignoring the email also skips it. All decisions close at 9 AM IST.
+- **Reject** permanently skips that draft. Ignoring the email also skips it. Decisions close at the time shown on the draft.
 - Review each claim yourself. AI checks can miss mistakes. An unsupported news draft may be discarded and a different story tried once.
 
 ## Timing and duplicate protection
 
-The workflow checks dates daily. The second runner starts at 8:40 AM IST to absorb some queue delays. It waits until 9 AM and requests a single atomic claim from Cloudflare D1. Only an approved, non-test row for the right day, topic and member is eligible. The API window ends at 9:01 AM. If the runner misses the window, the post is skipped. LinkedIn may display a successful submission later. No generation occurs during publishing.
+The workflow wakes hourly at 10 minutes past the UTC hour. It requests due times for today and tomorrow in India, covers the hour starting ten minutes after the trigger, and exits when no event is due. On an eligible run it waits for the chosen minute and checks the schedule again. Both checks and waiting use GitHub Actions minutes. Check your usage if you schedule often. At publication time the workflow requests a single atomic claim from Cloudflare D1. Only an approved, non-test row for the right day, topic and member is eligible. The API window lasts one minute from the stored deadline. If the runner misses the window, the post is skipped. LinkedIn may display a successful submission later. No generation occurs during publishing.
 
 A claimed row cannot be sent twice. Check the LinkedIn profile if an API call times out or a confirmation fails. The workflow avoids automatic retries after a claim. [GitHub scheduling limitations](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 

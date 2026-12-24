@@ -31,6 +31,9 @@ dialog.planner::backdrop{background:#10131b82;backdrop-filter:blur(3px)}
 .planner textarea{resize:vertical;line-height:1.5}
 .planner .plan-body>label{margin-top:15px}
 .planner label :is(textarea,select){margin-top:6px}
+.planner .plan-times input{display:block;width:100%;min-width:0;box-sizing:border-box;padding:9px 10px;margin-top:6px;background:white;color:#191a1d;border:1px solid #dcdcdc;border-radius:8px;font:inherit;font-size:15px}
+.planner #plan-window{font-weight:550;color:#176746}
+.planner #plan-window.invalid{color:#ac3216}
 .planner [hidden]{display:none}
 @media(max-width:570px){
   dialog.planner{max-height:96dvh;width:97vw}

@@ -39,6 +39,23 @@ function setup(t){
   const signIn=async()=>{const token=await request();return call('verify',{code},token)};
   return {call,request,signIn,code:()=>code,sql,advance:n=>{now+=n}};
 }
+test('owner times are in IST, can cross UTC midnight and keep saved deadlines',async t=>{
+  const x=setup(t),{cookie}=await x.signIn();
+  const initial=(await x.call('list',null,cookie)).data.plan;
+  const plan={...initial,hour:0,minute:10,publishMinutes:47};
+  for(const invalid of [{publishMinutes:10},{minute:60},{publishMinutes:1440},{hour:1}]){
+    assert.equal((await x.call('schedule',{plan:{...plan,...invalid}},cookie)).code,400);
+  }
+  const update=await x.call('schedule',{plan},cookie);
+  assert.equal(update.code,200);
+  const day='2026-12-28',deadline=Date.parse(day+'T00:47:00+05:30');
+  const {data:{row}}=await x.call('create',{day,body:'Scheduled on Monday'},cookie);
+  assert.equal(row.topic,'knowledge');
+  assert.equal(row.deadline,deadline);
+  assert.equal((await x.call('schedule',{plan:{...update.data.plan,publishMinutes:861}},cookie)).code,200);
+  assert.equal((await x.call('list',null,cookie)).data.posts[0].deadline,deadline);
+});
+
 test('owner schedule keeps default days and rejects stale or invalid updates',async t=>{
   const x=setup(t),{cookie}=await x.signIn();
   const plan=(await x.call('list',null,cookie)).data.plan;

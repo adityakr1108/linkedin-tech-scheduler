@@ -1,6 +1,7 @@
 import {complete} from './writer.js';
 import {beta,cleanBeta} from './beta.js';
 import {readPlan,savePlan} from './schedule-store.js';
+import {defaults,publishAt,draftMinutes} from './plan.js';
 import {draftMembers} from './member-scheduler.js';
 import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
@@ -19,11 +20,11 @@ const columns="id,day,COALESCE(json_extract(source,'$.postType'),topic) AS topic
 const changed=()=>error('The post changed or closed. Refresh and review the latest version.',409);
 const valid=text=>typeof text==='string'&&text.trim()&&text.length<=2900&&!/[\x00-\x09\x0b-\x1f\u202a-\u202e]/.test(text);
 
-export function slot(day,now,kind){
+export function slot(day,now,kind,plan=defaults(true)){
   if(typeof day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(day))return null;
-  const deadline=Date.parse(day+'T09:00:00+05:30');
+  const deadline=publishAt(day,plan);
   if(!Number.isFinite(deadline)||deadline<=now||deadline>now+366*86400000)return null;
-  const date=new Date(deadline);
+  const date=new Date(deadline+19800000);
   const topic=({1:'knowledge',4:'news'})[date.getUTCDay()]||(kind==='news'?'news':'knowledge');
   return topic&&date.toISOString().slice(0,10)===day?{deadline,topic}:null;
 }
@@ -80,12 +81,13 @@ export async function content(env,action,data){
   }
   const mode=data.mode??'auto';
   if(!['auto','none','cover'].includes(mode))return error('Choose a valid visual style.');
+  const plan=['create','edit'].includes(action)?await readPlan(db,member,true):null;
   if(action==='create'){
-    const s=slot(data.day,Date.now(),data.topic);
-    if(!s||!valid(data.body))return error('Choose a future date at 9 AM IST and enter 1–2900 characters.');
+    const s=slot(data.day,Date.now(),data.topic,plan);
+    if(!s||!valid(data.body))return error('Choose a future publishing date and enter 1–2900 characters.');
     const source={title:data.body.split('\n')[0],evidence:data.body,url:'',reference:data.body.match(/^Source: (https:\/\/\S+)$/m)?.[1]||''};
     const row=await db.prepare("INSERT INTO reviews(id,day,topic,member,test,token_hash,deadline,source,body,visual_mode) VALUES(?,?,?,?,0,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING "+columns)
-      .bind(crypto.randomUUID(),data.day,s.topic,member,'studio-'+random(),s.deadline,JSON.stringify({...source,postType:data.topic||s.topic}),data.body,mode).first();
+      .bind(crypto.randomUUID(),data.day,s.topic,member,'studio-'+random(),s.deadline,JSON.stringify({...source,reviewMinutes:draftMinutes(plan),postType:data.topic||s.topic}),data.body,mode).first();
     return row?json({row},201):error('There is already a post for that date. Open it to make changes.',409);
   }
   if(!['edit','approve','reject','withdraw'].includes(action)||typeof data.id!=='string'||!Number.isInteger(data.version))return error('Invalid operation.');
@@ -96,19 +98,19 @@ export async function content(env,action,data){
   if(approve&&(!validVisual(data.visual)||(mode==='none')!==(data.visual==='none')))
     return error('Check the attachment before approval. Refresh to try again.');
   const image=approve&&mode!=='none'?data.visual:null;
-  const target=edit&&data.day?slot(data.day,Date.now(),data.topic):null;
-  if(edit&&data.day&&!target)return error('Choose an available future date at 9 AM IST.');
+  const target=edit&&data.day?slot(data.day,Date.now(),data.topic,plan):null;
+  if(edit&&data.day&&!target)return error('Choose an available future publishing date.');
   // Moving a draft rotates its email link and makes the next reminder eligible.
   const postType=edit?data.topic??null:null;
   const row=await db.prepare("UPDATE OR IGNORE reviews SET state=?,body=COALESCE(?,body),version=version+1,"+
-    "source=CASE WHEN ? IS NULL THEN source ELSE json_set(source,'$.postType',?) END,"+
+    "source=json_patch(source,?),"+
     "visual=?,visual_mode=COALESCE(?,visual_mode),"+
     "token_hash=CASE WHEN test=0 AND day<>? THEN ? ELSE token_hash END,"+
     "day=CASE WHEN test=0 THEN COALESCE(?,day) ELSE day END,"+
     "topic=CASE WHEN test=0 THEN COALESCE(?,topic) ELSE topic END,"+
     "deadline=CASE WHEN test=0 THEN COALESCE(?,deadline) ELSE deadline END "+
     "WHERE member=? AND id=? AND version=? AND deadline>? AND "+from+" RETURNING "+columns)
-    .bind(to,edit?data.body:null,postType,postType,image,approve||edit?mode:null,target?data.day:null,'studio-'+random(),
+    .bind(to,edit?data.body:null,JSON.stringify({...(postType?{postType}:{}),...(target?{reviewMinutes:draftMinutes(plan)}:{})}),image,approve||edit?mode:null,target?data.day:null,'studio-'+random(),
       target?data.day:null,target?.topic??null,target?.deadline??null,member,data.id,data.version,Date.now()).first();
   if(!row&&target)return error('Date taken or post changed. Refresh and check the calendar.',409);
   return row?json({row}):changed();

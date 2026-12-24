@@ -20,6 +20,7 @@ GROQ = "https://api.groq.com/openai/v1/chat/completions"
 LINKEDIN = "https://api.linkedin.com/v2/"
 REPO = "adityakr1108/linkedin-tech-scheduler"
 REVIEW = "https://adityakr1108.tech/api/linkedin-review"
+CRON = "10 * * * *"
 
 
 class DraftDeclined(RuntimeError):
@@ -76,7 +77,7 @@ def api(url, secret, data=None, method=None):
 
 def model(instruction, material, fields):
     # The owner may pause while fetching a feed or waiting to retry a draft.
-    if scheduled("30 2 * * *") and live_plan()["paused"]:
+    if scheduled() and live_plan()["paused"]:
         raise RuntimeError("Scheduler paused during preparation. Stopping.")
     schema = {"type": "object", "properties": fields, "required": list(fields),
               "additionalProperties": False}
@@ -326,20 +327,24 @@ def linkedin_payload(member, post, asset=None):
     return payload
 
 
-def slot(now):
+def slot_key(now):
     local = now.astimezone(IST)
     topic = {0: "knowledge", 3: "news"}.get(local.weekday(), "custom")
-    if not topic or (local.hour, local.minute) != (9, 0):
-        raise RuntimeError("Outside the 09:00 IST publication minute.")
     return local.date().isoformat(), topic
 
 
-def scheduled(cron):
+def slot(now, target):
+    if not 0 <= (now - target).total_seconds() < 60:
+        raise RuntimeError("Outside the scheduled publication minute.")
+    return slot_key(now)
+
+
+def scheduled():
     return (os.getenv("GITHUB_EVENT_NAME") == "schedule"
             and os.getenv("GITHUB_REF") == "refs/heads/main"
             and os.getenv("GITHUB_REPOSITORY") == REPO
             and os.getenv("GITHUB_RUN_ATTEMPT") == "1"
-            and os.getenv("SCHEDULE") == cron)
+            and os.getenv("SCHEDULE") == CRON)
 
 
 def author():
@@ -353,8 +358,8 @@ def cloud(action, **kwargs):
     return api(REVIEW, "REVIEW_TOKEN", {"action": action, **kwargs})
 
 
-def live_plan():
-    return cloud("schedule", member=os.environ["PUBLISH_AS"].strip())
+def live_plan(day=None):
+    return cloud("schedule", member=os.environ["PUBLISH_AS"].strip(), **({"day": day} if day else {}))
 
 
 def configured_draft(rule, now, history):
@@ -393,18 +398,18 @@ def configured_draft(rule, now, history):
     return source, text
 
 
-def publish(now):
-    if not scheduled("10 3 * * *"):
+def publish(now, target_day=None):
+    if not scheduled():
         raise RuntimeError("Only the first scheduled publication run is eligible.")
-    # Start the runner early to accommodate the GitHub scheduler queue.
-    target = now.astimezone(IST).replace(hour=9, minute=0, second=0, microsecond=0)
-    day, topic = slot(target)
-    wait = (target - now).total_seconds()
-    if not -60 < wait <= 1200:
-        raise RuntimeError("Missed the 09:00 window. No late posts.")
-    if live_plan()["paused"]:
+    plan = live_plan(target_day)
+    if plan["paused"]:
         summary("Paused", "Scheduled publishing is off.")
         return
+    target = datetime.fromtimestamp(plan["deadline"]/1000, IST)
+    day, topic = slot_key(target)
+    wait = (target - now).total_seconds()
+    if not -60 < wait <= 1200:
+        raise RuntimeError("Missed the publication window. No late posts.")
     if wait > 20:
         time.sleep(wait - 20)
         if live_plan()["paused"]:
@@ -414,7 +419,7 @@ def publish(now):
     remaining = (target - datetime.now(IST)).total_seconds()
     if remaining > 0:
         time.sleep(remaining)
-    if slot(datetime.now(IST)) != (day, topic):
+    if slot(datetime.now(IST), target) != (day, topic):
         raise RuntimeError("Schedule mismatch.")
     args = dict(day=day, topic=topic, member=member)
     # Atomic claim in D1. No generation, rewriting, or retries on this path.
@@ -426,7 +431,7 @@ def publish(now):
     if not isinstance(body, str) or not body.strip() or len(body) > 2900:
         raise RuntimeError("Invalid stored draft.")
     asset = upload_visual(member, record["visual"]) if record.get("visual") is not None else None
-    if slot(datetime.now(IST)) != (day, topic):
+    if slot(datetime.now(IST), target) != (day, topic):
         raise RuntimeError("Claim or upload arrived too late.")
     post_id = api(LINKEDIN + "ugcPosts", "LINKEDIN_ACCESS_TOKEN",
                   linkedin_payload(member, body, asset))
@@ -437,13 +442,15 @@ def publish(now):
 def send_for_review(now, test_topic=None):
     test = test_topic is not None
     local = now.astimezone(IST)
-    if not test and (not scheduled("30 2 * * *") or local.hour != 8):
-        raise RuntimeError("Live drafts require the 08:00 schedule.")
-    topic = test_topic or slot(local.replace(hour=9, minute=0))[1]
+    if not test and not scheduled():
+        raise RuntimeError("Live drafts require a scheduled run.")
+    topic = test_topic or slot_key(local)[1]
     plan = {"configured": False, "paused": False} if test else live_plan()
     if plan["paused"]:
         summary("Paused", "No draft or reminder requested.")
         return
+    if not test and not plan["reviewAt"] <= local.timestamp()*1000 < plan["deadline"]:
+        raise RuntimeError("Outside the review window.")
     rule = plan.get("rule")
     member = author()
     if not test:
@@ -466,6 +473,41 @@ def send_for_review(now, test_topic=None):
     if response.get("sent") is not True:
         raise RuntimeError("Review email unconfirmed.")
     summary("Test email accepted" if test else "Sent for approval", "Check Studio or your inbox.")
+
+
+def tick(now):
+    """One hourly wake-up covers a disjoint hour of IST draft and publish times."""
+    if not scheduled():
+        raise RuntimeError("Only a scheduled run can process the timeline.")
+    # The cron starts at :10 UTC. Leave ten minutes for GitHub queue delays.
+    anchor = (now.astimezone(timezone.utc) - timedelta(minutes=10)).replace(
+        minute=10, second=0, microsecond=0)
+    start = anchor + timedelta(minutes=10)
+    end = start + timedelta(hours=1)
+    def timeline():
+        return cloud("timeline", member=os.environ["PUBLISH_AS"].strip())["events"]
+    events = sorted(timeline(), key=lambda item: item["at"])
+    for event in events:
+        target = datetime.fromtimestamp(event["at"]/1000, IST)
+        if not start <= target < end:
+            continue
+        current = datetime.now(IST)
+        # Publication checks the identity just before the minute starts. Never
+        # generate a draft or send an approval email before the selected time.
+        lead = 15 if event["kind"] == "publish" else 0
+        delay = (target - current).total_seconds() - lead
+        if delay > 0:
+            time.sleep(delay)
+        if event not in timeline():
+            continue
+        current = datetime.now(IST)
+        if event["kind"] == "prepare":
+            send_for_review(current)
+        elif event["kind"] == "publish":
+            if (current - target).total_seconds() >= 60:
+                summary("Skipped", "The publishing minute has passed.")
+                continue
+            publish(current, target.date().isoformat())
 
 
 def reviewed_draft(topic, options, history):
@@ -515,16 +557,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="mode", required=True)
     commands.add_parser("preview").add_argument("topic", choices=("knowledge", "news"))
-    commands.add_parser("prepare")
+    commands.add_parser("tick")
     commands.add_parser("test-email").add_argument("topic", choices=("knowledge", "news"))
-    commands.add_parser("publish")
     args = parser.parse_args()
     now = datetime.now(IST)
     try:
-        if args.mode == "publish":
-            publish(now)
-        elif args.mode == "prepare":
-            send_for_review(now)
+        if args.mode == "tick":
+            tick(now)
         elif args.mode == "test-email":
             send_for_review(now, args.topic)
         else:
