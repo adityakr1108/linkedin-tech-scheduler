@@ -3,7 +3,7 @@ import {openSchedule} from './schedule-ui.js';
 import {defaults} from './plan.js';
 import {drawVisual,snapshot} from './visual.js';
 import {composeMarkup,setupComposer} from './member-composer.js';
-import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,FlaskConical,Menu,Clock3} from 'lucide';
+import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,FlaskConical,Menu,Clock3,PenLine} from 'lucide';
 
 const $=id=>document.getElementById(id);
 const app=$('app'), panel=$('panel'), notice=$('notice');
@@ -111,36 +111,67 @@ function privacy(){
     '<h2>When you publish</h2><p>Only your final Publish now action sends the selected text and optional graphic to LinkedIn for public sharing. Planning a date never publishes a post.</p>'+
     '<h2>Leave the beta</h2><p>Choose Account → Delete workspace to remove your Studio data and sessions. You can also revoke access in LinkedIn settings. Deleting Studio data leaves posts already on LinkedIn in place. For access or deletion requests, contact <a href="mailto:contact@adityakr1108.tech">contact@adityakr1108.tech</a>.</p></article>');
 }
+function authFrame(content){
+  app.innerHTML='<div class="member-auth"><section class="auth-story" aria-label="About Studio">'+
+    '<div class="auth-brand"><img src="/mark.svg" width="36" height="36" alt=""><strong>Studio<span>.</span></strong><small>Private beta</small></div>'+
+    '<div class="auth-story-body"><div class="auth-kicker"><i></i> PUBLISHING WORKSPACE</div>'+
+    '<h2>Plan with clarity.<br>Publish with confidence<span>.</span></h2>'+
+    '<p>Your space to write, review and manage LinkedIn posts.</p>'+
+    '<div class="auth-art" aria-hidden="true"><div class="art-grid"></div>'+
+    '<div class="art-card art-draft"><div class="art-icon">'+icon(PenLine)+'</div><div><small>01 / WRITE</small><strong>Draft your post</strong></div></div>'+
+    '<div class="art-card art-review"><div class="art-icon">'+icon(ClipboardCheck)+'</div><div><small>02 / REVIEW</small><strong>Check your preview</strong></div></div>'+
+    '<div class="art-card art-publish"><div class="art-icon">'+icon(Send)+'</div><div><small>03 / SHARE</small><strong>Publish when ready</strong></div></div></div></div>'+
+    '<div class="auth-story-footer">STUDIO WORKSPACE <span>·</span> PRIVATE ACCESS</div></section>'+
+    '<section class="auth-entry"><div class="auth-entry-top"><span>'+icon(LockKeyhole)+' Secure workspace</span></div>'+
+    '<div class="auth-form-wrap">'+content+'</div><div class="auth-footer">'+privacyLink+'</div></section></div>';
+}
+function authSubmit(id,fn){
+  const form=$(id);
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(busy)return;
+    const button=form.querySelector('[type=submit]'),feedback=$('authFeedback');
+    busy=true;button.disabled=true;feedback.textContent='';
+    try{await fn()}catch(err){if(feedback.isConnected)feedback.textContent=err.message;else note(err.message)}
+    finally{busy=false;button.disabled=false}
+  };
+}
+const authError='<div id="authFeedback" class="auth-feedback" role="alert"></div>';
 function login(){
-  const hint={revoked:'Your Studio access has been revoked. Contact the owner to request access again.',invite:'Your invitation is missing, expired or already used. Ask the owner for a fresh private link.',token:'LinkedIn could not exchange the sign-in code. Start again from your invitation and contact the owner if this repeats.',permissions:'LinkedIn did not grant the required posting permission. Contact the owner to check the app permissions.',identity:'LinkedIn could not provide your profile identity. Contact the owner to check OpenID Connect access.',failed:'Studio could not complete sign-in. Retry from your invitation and tell the owner if it repeats.',expired:'Sign-in expired or was cancelled. Open your invitation again if this is your first visit.'}[message];
-  shell('<article class="paper narrow"><span class="eyebrow">'+icon(LockKeyhole)+(invite?'INVITATION RECEIVED':'MEMBERS ONLY')+'</span>'+
-    '<h1>Plan your next post<span>.</span></h1><p>Write a draft, preview it and share it when you’re ready. Only you can publish from your calendar.</p>'+
-    '<aside>Studio uses your LinkedIn ID and posting permission. You can verify an email for future code sign-ins. The owner can revoke access or delete your workspace. They can see your saved display name, join date, last sign-in, latest activity, session status and published post count. Sign out to end this session or delete your workspace in Account.</aside>'+
-    '<label class="agree"><input id="consent" type="checkbox"><span>I agree to the '+privacyLink+' and authorize Studio to use my LinkedIn account as described.</span></label>'+
-    btn('connect','Continue with LinkedIn',ArrowRight,'blue wide')+
-    (!invite?btn('emailLogin','Sign in with email code',ArrowRight,'wide'):'')+
-    '<p id="hint">'+esc(hint||(invite?'This invitation can be used once.':'Registered members can use their verified email. New members need an invitation.'))+'</p></article>');
-  if($('emailLogin'))listen('emailLogin',()=>emailLogin());
-  listen('connect',async()=>{
-    if(!$('consent').checked){$('hint').textContent='Please review the terms and tick the box to continue.';return}
+  const hint={revoked:'Your Studio access has been revoked. Contact the owner to request access again.',invite:'Your invitation is missing, expired or already used. Ask the owner for a fresh private link.',token:'LinkedIn could not exchange the sign-in code. Try again.',permissions:'LinkedIn did not grant the required posting permission.',identity:'LinkedIn could not provide your profile identity.',failed:'Studio could not complete sign-in. Please try again.',expired:'Sign-in expired or was cancelled. Please try again.'}[message];
+  if(invite||message){linkedinLogin(hint);return}
+  emailLogin();
+}
+function linkedinLogin(hint=''){
+  authFrame('<div class="auth-overline">'+icon(LockKeyhole)+(invite?' PRIVATE INVITATION':' LINKEDIN CONNECTION')+'</div>'+
+    '<h1>'+(invite?'Join Studio':'Connect with LinkedIn')+'<span>.</span></h1>'+
+    '<p class="auth-lead">'+(invite?'Your invitation is ready. Connect your LinkedIn profile to create your personal workspace.':'Use the LinkedIn account connected to your Studio workspace.')+'</p>'+
+    '<form id="linkedinForm" class="auth-form"><div class="auth-disclosure">Studio uses your LinkedIn ID and posting permission. The owner can manage access and see your display name, sign-in and activity dates, session status and published post count.</div>'+
+    '<label class="agree"><input id="consent" type="checkbox" required><span>I agree to the '+privacyLink+' and authorize Studio to use my LinkedIn account.</span></label>'+
+    (hint?'<p class="auth-feedback" role="alert">'+esc(hint)+'</p>':'')+
+    '<button type="submit" class="auth-primary">'+icon(ArrowRight)+' Continue with LinkedIn</button>'+authError+'</form>'+
+    (!invite?'<button id="emailPath" class="auth-link">Sign in with email code '+icon(ArrowRight)+'</button>':'<p class="auth-help">This invitation can be used once.</p>'));
+  if($('emailPath'))$('emailPath').onclick=()=>emailLogin();
+  authSubmit('linkedinForm',async()=>{
     const result=await call('start',{invite,consent:true,notice:'directory-v1'});location.assign(result.url);
   });
 }
 function emailLogin(email=''){
-  shell('<article class="paper narrow"><span class="eyebrow">MEMBER SIGN-IN</span><h1>'+(email?'Check your inbox':'Sign in with email')+'<span>.</span></h1>'+
-    '<p>'+(email?'Enter the 8-digit code sent to your verified email.':'Enter the email you verified in your Studio account.')+'</p>'+
-    (email?'<label>Verification code<input id="emailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="00000000"></label>'+
-      btn('verifyEmail','Sign in',ArrowRight,'primary wide'):
-      '<label>Email address<input id="emailAddress" type="email" autocomplete="email" placeholder="you@example.com"></label>'+btn('requestEmail','Send code',ArrowRight,'primary wide'))+
-    btn('backLogin','Back to sign-in',ChevronLeft,'wide')+'</article>');
-  listen('backLogin',login);
-  if(email)listen('verifyEmail',async()=>{
-    await call('email-verify',{code:$('emailCode').value.trim()});
-    location.replace('/beta');
-  });
-  else listen('requestEmail',async()=>{
-    const value=$('emailAddress').value.trim();
-    await call('email-request',{email:value});emailLogin(value);
+  authFrame('<div class="auth-overline">'+icon(LockKeyhole)+' MEMBER SIGN-IN</div>'+
+    '<h1>'+(email?'Check your inbox':'Welcome to Studio')+'<span>.</span></h1>'+
+    '<p class="auth-lead">'+(email?'If this email is registered, a verification code has been sent. Enter it below to continue.':'Sign in to your personal workspace with a secure email code.')+'</p>'+
+    '<form id="emailForm" class="auth-form">'+(email?
+      '<label for="emailCode">Verification code</label><input id="emailCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" placeholder="00000000" required><small>Codes expire after 10 minutes.</small>':
+      '<label for="emailAddress">Email address</label><input id="emailAddress" type="email" autocomplete="email" placeholder="you@example.com" required><small>Use the email verified in your Studio account.</small>')+
+    '<button type="submit" class="auth-primary">'+icon(ArrowRight)+(email?' Sign in':' Send sign-in code')+'</button>'+authError+'</form>'+
+    (email?'<button id="changeEmail" class="auth-link">'+icon(ChevronLeft)+' Use a different email</button>':
+      '<div class="auth-divider"><span>or</span></div><button id="linkedinPath" class="auth-secondary"><b class="member-li">in</b> Continue with LinkedIn</button>'+
+      '<p class="auth-help">New to Studio? Open the private invitation sent by the owner.</p>'));
+  if($('changeEmail'))$('changeEmail').onclick=()=>emailLogin();
+  if($('linkedinPath'))$('linkedinPath').onclick=()=>linkedinLogin();
+  authSubmit('emailForm',async()=>{
+    if(email){await call('email-verify',{code:$('emailCode').value.trim()});location.replace('/beta')}
+    else{await call('email-request',{email:$('emailAddress').value.trim()});emailLogin('sent')}
   });
 }
 function invitations(){
