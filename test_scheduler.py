@@ -1,4 +1,3 @@
-import base64
 from datetime import datetime, timezone
 import json
 import os
@@ -11,7 +10,7 @@ import sources
 
 MON = datetime(2026, 12, 28, 3, 30, tzinfo=timezone.utc)
 THU = MON.replace(day=31)
-ENV = {"GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
+ENV = {"SCHEDULE": "10 3 * * 1,4", "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main",
        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": app.REPO,
        "PUBLISH_AS": "member123", "GROQ_API_KEY": "mock", "LINKEDIN_ACCESS_TOKEN": "mock"}
 POST = ("An example of a retried request with a stable key. " * 12).strip()
@@ -20,10 +19,6 @@ OPTIONS = sources.candidates("knowledge", MON, [])
 
 def result(data):
     return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(data)}}]}
-
-
-def history(rows):
-    return {"sha": "previous", "content": base64.b64encode(json.dumps(rows).encode()).decode()}
 
 
 class TestSources(TestCase):
@@ -68,28 +63,58 @@ class TestPublishing(TestCase):
         self.enterContext(patch("builtins.print"))
         self.api = self.enterContext(patch("scheduler.api"))
         self.enterContext(patch("scheduler.summary"))
-        self.api.side_effect = [{"sub": "member123"}, history([]),
-                                result({"index": 0, "post": POST}), result({"approved": True}),
-                                {}, "urn:li:share:123"]
+        self.clock = self.enterContext(patch("scheduler.datetime"))
+        self.clock.now.return_value = MON
+        self.api.side_effect = [{"sub": "member123"}, {"approved": True, "version": 3, "body": POST},
+                                "urn:li:share:123", {"ok": True}]
 
     def test_scheduled(self):
         app.publish(MON)
         calls = self.api.call_args_list
-        self.assertEqual(len(calls), 6)
-        self.assertEqual(calls[4].kwargs["method"], "PUT")
-        self.assertEqual(calls[4].args[2]["sha"], "previous")
-        rows = json.loads(base64.b64decode(calls[4].args[2]["content"]))
-        self.assertEqual(rows[0]["day"], "2026-12-28")
-        self.assertEqual(calls[5].args[0], "https://api.linkedin.com/v2/ugcPosts")
-        body = calls[5].args[2]
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(calls[1].args[0], app.REVIEW)
+        self.assertEqual(calls[1].args[2]["action"], "claim")
+        self.assertEqual(calls[2].args[0], "https://api.linkedin.com/v2/ugcPosts")
+        body = calls[2].args[2]
         self.assertEqual(body["author"], "urn:li:person:member123")
-        self.assertIn("PUBLIC", body["visibility"].values())
-        self.assertIn(OPTIONS[0]["url"], json.dumps(body))
+        self.assertEqual(body["specificContent"]["com.linkedin.ugc.ShareContent"]["shareCommentary"]["text"], POST)
+        self.assertEqual(calls[3].args[2]["version"], 3)
 
     def test_thursday(self):
-        with patch("scheduler.candidates", return_value=OPTIONS) as lookup:
-            app.publish(THU)
-            lookup.assert_called_once_with("news", THU, [])
+        self.clock.now.return_value = THU
+        app.publish(THU)
+        self.assertEqual(self.api.call_args_list[1].args[2]["topic"], "news")
+
+    def test_wait_before_claim(self):
+        with patch("scheduler.time.sleep") as delay:
+            self.clock.now.side_effect = [MON.replace(minute=29,second=50), MON, MON]
+            app.publish(MON.replace(minute=10))
+            self.assertEqual([item.args[0] for item in delay.call_args_list], [1180, 10])
+
+    def test_late(self):
+        with self.assertRaises(RuntimeError):
+            app.publish(MON.replace(minute=31))
+        self.api.assert_not_called()
+
+    def test_live_prepare(self):
+        self.api.side_effect = [{"sub": "member123"}, {"history":[]}, {"sent":True}]
+        with patch.dict(os.environ, SCHEDULE="30 2 * * 1,4"), patch("scheduler.reviewed_draft",return_value=(OPTIONS[0],POST)):
+            app.send_for_review(MON.replace(hour=2))
+        self.assertFalse(self.api.call_args_list[-1].args[2]["test"])
+
+    def test_dispatch_is_test_only(self):
+        self.api.side_effect = [{"sub": "member123"}, {"history":[]}, {"sent":True}]
+        with patch.dict(os.environ,GITHUB_EVENT_NAME="workflow_dispatch"), patch("scheduler.reviewed_draft",return_value=(OPTIONS[0],POST)):
+            with self.assertRaises(RuntimeError):
+                app.send_for_review(MON.replace(hour=2))
+            app.send_for_review(MON, "knowledge")
+        self.assertTrue(self.api.call_args_list[-1].args[2]["test"])
+
+    def test_declined_news_changes_source_once(self):
+        a, b = {"url":"a"}, {"url":"b"}
+        with patch("scheduler.time.sleep"), patch("scheduler.draft",side_effect=[app.DraftDeclined("a"), (b,POST)]) as gen:
+            self.assertEqual(app.reviewed_draft("news",[a,b],[]), (b,POST))
+            gen.assert_called_with("news",[b],[])
 
     def test_preview_never_posts(self):
         self.api.side_effect = [{"sub": "member123"}, result({"index": 0, "post": POST}),
@@ -99,7 +124,7 @@ class TestPublishing(TestCase):
                          [app.LINKEDIN + "userinfo", app.GROQ, app.GROQ])
 
     def test_duplicate(self):
-        self.api.side_effect = [{"sub": "member123"}, history([{"day": "2026-12-28"}])]
+        self.api.side_effect = [{"sub": "member123"}, {"approved": False}]
         app.publish(MON)
         self.assertEqual(self.api.call_count, 2)
 
@@ -136,12 +161,11 @@ class TestPublishing(TestCase):
     def test_bad_retry_never_reserves_or_posts(self):
         for body in ("Too short", POST + " **https://example.com**", POST + " **unclosed"):
             self.api.reset_mock()
-            self.api.side_effect = [{"sub": "member123"}, history([]),
-                                    result({"index": 0, "post": body}),
+            self.api.side_effect = [result({"index": 0, "post": body}),
                                     result({"index": 0, "post": body})]
             with self.assertRaisesRegex(RuntimeError, "Replacement draft rejected"):
-                app.publish(MON)
-            self.assertEqual(self.api.call_count, 4)
+                app.draft("knowledge", OPTIONS, [])
+            self.assertEqual(self.api.call_count, 2)
 
     def test_revision_requires_fresh_approval(self):
         parts = [result({"index": 0, "post": POST}),
@@ -165,8 +189,7 @@ class TestPublishing(TestCase):
         self.assertEqual(json.loads(audit)["draft"], post.split("\n\nSource:")[0])
 
     def test_failed_reservation_blocks_publication(self):
-        self.api.side_effect = [{"sub": "member123"}, history([]), result({"index": 0, "post": POST}),
-                                result({"approved": True}), RuntimeError("conflict")]
+        self.api.side_effect = [{"sub": "member123"}, RuntimeError("unavailable")]
         with self.assertRaises(RuntimeError):
             app.publish(MON)
-        self.assertEqual(self.api.call_count, 5)
+        self.assertEqual(self.api.call_count, 2)

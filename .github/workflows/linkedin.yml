@@ -1,56 +1,68 @@
 name: LinkedIn tech posts
 on:
   schedule:
-    # IST is UTC+05:30 throughout the year.
-    - cron: '30 3 * * 1,4'
+    # 08:00 IST draft, then start the publishing runner at 08:40 IST.
+    - cron: '30 2 * * 1,4'
+    - cron: '10 3 * * 1,4'
   workflow_dispatch:
     inputs:
       topic:
-        description: Preview only (never publishes)
+        description: Preview topic
         type: choice
         options: [knowledge, news]
-        required: true
         default: knowledge
-
-concurrency:
-  group: linkedin-personal
-  cancel-in-progress: false
+        required: true
+      mode:
+        description: Both modes are isolated from live publication
+        type: choice
+        options: [preview, test-email]
+        default: preview
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  preview:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+  draft:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.schedule == '30 2 * * 1,4' && vars.PUBLISH_AS != '' && github.run_attempt == 1))
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - run: python3 -m unittest -v
-      - name: Check sources, generate preview and identify LinkedIn profile
+      - name: Prepare for review or run a private test
         env:
           TOPIC: ${{ inputs.topic }}
+          MODE: ${{ inputs.mode }}
+          SCHEDULE: ${{ github.event.schedule }}
+          PUBLISH_AS: ${{ vars.PUBLISH_AS }}
+          REVIEW_TOKEN: ${{ secrets.REVIEW_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
-        run: python3 scheduler.py preview "$TOPIC"
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            python3 scheduler.py prepare
+          elif [[ "$MODE" == test-email ]]; then
+            python3 scheduler.py test-email "$TOPIC"
+          else
+            python3 scheduler.py preview "$TOPIC"
+          fi
 
   publish:
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.PUBLISH_AS != '' && github.run_attempt == 1
+    if: github.event_name == 'schedule' && github.event.schedule == '10 3 * * 1,4' && github.ref == 'refs/heads/main' && vars.PUBLISH_AS != '' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 6
-    permissions:
-      contents: write # Reserve the date in history.json before sending to LinkedIn.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - run: python3 -m unittest -v
-      - name: Publish one verified post
+      - name: Wait until 9 AM IST and publish only a claimed approval
         env:
+          SCHEDULE: ${{ github.event.schedule }}
           PUBLISH_AS: ${{ vars.PUBLISH_AS }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          REVIEW_TOKEN: ${{ secrets.REVIEW_TOKEN }}
           LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
         run: python3 scheduler.py publish

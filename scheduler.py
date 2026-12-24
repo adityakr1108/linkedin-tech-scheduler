@@ -1,6 +1,6 @@
 """Personal LinkedIn scheduler. The only write path requires a first scheduled run."""
 import argparse
-import base64
+import time
 from datetime import datetime, timedelta, timezone
 import html
 import json
@@ -18,7 +18,13 @@ IST = timezone(timedelta(hours=5, minutes=30))
 GROQ = "https://api.groq.com/openai/v1/chat/completions"
 LINKEDIN = "https://api.linkedin.com/v2/"
 REPO = "adityakr1108/linkedin-tech-scheduler"
-HISTORY = f"https://api.github.com/repos/{REPO}/contents/history.json"
+REVIEW = "https://adityakr1108.tech/api/linkedin-review"
+
+
+class DraftDeclined(RuntimeError):
+    def __init__(self, url):
+        super().__init__("AI review declined the draft. Skipping.")
+        self.url = url
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -135,6 +141,8 @@ def draft(topic, options, history):
             "as real or name an affected company. Show the practical "
             "failure, a solution and a trade-off." if topic == "knowledge" else
             "Choose one consequential new AI model, developer tool or platform change. "
+            "Lead with the named product and the announced change. Never open with an "
+            "anecdote, imagined audit, incident, survey, customer or outage. "
             "Prefer a concrete release. Name the publisher, what changed and what an "
             "engineer could check or try. Limit facts to what is explicitly stated in "
             "the excerpt. Present operational advice as questions or suggestions. "
@@ -176,7 +184,7 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
     if audit["approved"] is not True:
         summary("Review declined", audit["reason"][:400])
         print("Review declined " + json.dumps(audit["reason"][:400]))
-        raise RuntimeError("AI review declined the draft. Skipping.")
+        raise DraftDeclined(source["url"])
     return source, post + "\n\nSource: " + source["url"]
 
 
@@ -209,39 +217,90 @@ def linkedin_payload(member, post):
 def slot(now):
     local = now.astimezone(IST)
     topic = {0: "knowledge", 3: "news"}.get(local.weekday())
-    if not topic or not 9 <= local.hour < 12:
-        raise RuntimeError("Outside the Monday/Thursday morning publication window.")
+    if not topic or (local.hour, local.minute) != (9, 0):
+        raise RuntimeError("Outside the 09:00 IST publication minute.")
     return local.date().isoformat(), topic
 
 
-def publish(now):
-    if (os.getenv("GITHUB_EVENT_NAME") != "schedule"
-            or os.getenv("GITHUB_REF") != "refs/heads/main"
-            or os.getenv("GITHUB_REPOSITORY") != REPO
-            or os.getenv("GITHUB_RUN_ATTEMPT") != "1"):
-        raise RuntimeError("Only first scheduled runs on the personal main branch can publish.")
-    day, topic = slot(now)
+def scheduled(cron):
+    return (os.getenv("GITHUB_EVENT_NAME") == "schedule"
+            and os.getenv("GITHUB_REF") == "refs/heads/main"
+            and os.getenv("GITHUB_REPOSITORY") == REPO
+            and os.getenv("GITHUB_RUN_ATTEMPT") == "1"
+            and os.getenv("SCHEDULE") == cron)
+
+
+def author():
     member, _ = profile()
     if member != os.getenv("PUBLISH_AS", "").strip():
         raise RuntimeError("LinkedIn identity mismatch. Run a preview and check PUBLISH_AS.")
-    record = api(HISTORY + "?ref=main", "GH_TOKEN")
-    history = json.loads(base64.b64decode(record["content"]))
-    if any(item["day"] == day for item in history):
-        print("Date already reserved. No duplicate sent.")
+    return member
+
+
+def cloud(action, **kwargs):
+    return api(REVIEW, "REVIEW_TOKEN", {"action": action, **kwargs})
+
+
+def publish(now):
+    if not scheduled("10 3 * * 1,4"):
+        raise RuntimeError("Only the first scheduled publication run is eligible.")
+    # Start the runner early to accommodate the GitHub scheduler queue.
+    target = now.astimezone(IST).replace(hour=9, minute=0, second=0, microsecond=0)
+    day, topic = slot(target)
+    wait = (target - now).total_seconds()
+    if not -60 < wait <= 1200:
+        raise RuntimeError("Missed the 09:00 window. No late posts.")
+    if wait > 20:
+        time.sleep(wait - 20)
+    member = author()
+    remaining = (target - datetime.now(IST)).total_seconds()
+    if remaining > 0:
+        time.sleep(remaining)
+    if slot(datetime.now(IST)) != (day, topic):
+        raise RuntimeError("Schedule mismatch.")
+    args = dict(day=day, topic=topic, member=member)
+    # Atomic claim in D1. No generation, rewriting, or retries on this path.
+    record = cloud("claim", **args)
+    if record.get("approved") is not True:
+        summary("Skipped", "No approved draft for this slot. Nothing published.")
         return
-    source, post = draft(topic, candidates(topic, now, history), history)
-    summary("Scheduled post", post)
-    reservation = {"day": day, "topic": topic, "url": source["url"],
-                   "title": source["title"], "run": os.getenv("GITHUB_RUN_ID")}
-    # Compare-and-swap BEFORE the external write. A timeout might mean the
-    # post was accepted. Never blindly retry, even if the runner is restarted.
-    content = (json.dumps(history + [reservation], indent=2, ensure_ascii=False) + "\n").encode()
-    api(HISTORY, "GH_TOKEN", {"branch": "main", "sha": record["sha"],
-        "content": base64.b64encode(content).decode(),
-        "message": f"Reserve {day} LinkedIn {topic} post"}, method="PUT")
+    body = record["body"]
+    if not isinstance(body, str) or not body.strip() or len(body) > 2900:
+        raise RuntimeError("Invalid stored draft.")
+    if slot(datetime.now(IST)) != (day, topic):
+        raise RuntimeError("Claim arrived too late.")
     post_id = api(LINKEDIN + "ugcPosts", "LINKEDIN_ACCESS_TOKEN",
-                  linkedin_payload(member, post))
+                  linkedin_payload(member, body))
     summary("LinkedIn confirmed creation", post_id)
+    cloud("published", version=record["version"], **args)
+
+
+def send_for_review(now, test_topic=None):
+    test = test_topic is not None
+    local = now.astimezone(IST)
+    if not test and (not scheduled("30 2 * * 1,4") or local.hour != 8):
+        raise RuntimeError("Live drafts require the 08:00 schedule.")
+    topic = test_topic or slot(local.replace(hour=9, minute=0))[1]
+    member = author()
+    history = cloud("history", member=member)["history"]
+    source, text = reviewed_draft(topic, candidates(topic, now, history), history)
+    response = cloud("submit", day=local.date().isoformat(), member=member,
+                     topic=topic, test=test, source=source, body=text)
+    if response.get("sent") is not True:
+        raise RuntimeError("Review email unconfirmed.")
+    summary("Test email accepted" if test else "Sent for approval", text)
+
+
+def reviewed_draft(topic, options, history):
+    try:
+        return draft(topic, options, history)
+    except DraftDeclined as exc:
+        if topic != "news" or len(options) < 2:
+            raise
+        summary("First story skipped", "Trying a different source. It must pass the same checks.")
+        # Keep the fallback within the free model's minute quota.
+        time.sleep(65)
+        return draft(topic, [item for item in options if item["url"] != exc.url], history)
 
 
 def preview(now, topic):
@@ -256,7 +315,7 @@ def preview(now, topic):
     else:
         summary("Setup", "Add LINKEDIN_ACCESS_TOKEN to check the account.")
     if os.getenv("GROQ_API_KEY"):
-        _, post = draft(topic, options, history)
+        _, post = reviewed_draft(topic, options, history)
         summary("Preview only", post)
         print("Reviewed preview " + json.dumps(post))
     else:
@@ -267,12 +326,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="mode", required=True)
     commands.add_parser("preview").add_argument("topic", choices=("knowledge", "news"))
+    commands.add_parser("prepare")
+    commands.add_parser("test-email").add_argument("topic", choices=("knowledge", "news"))
     commands.add_parser("publish")
     args = parser.parse_args()
     now = datetime.now(IST)
     try:
         if args.mode == "publish":
             publish(now)
+        elif args.mode == "prepare":
+            send_for_review(now)
+        elif args.mode == "test-email":
+            send_for_review(now, args.topic)
         else:
             preview(now, args.topic)
     except (RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
