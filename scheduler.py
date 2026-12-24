@@ -208,8 +208,8 @@ Do not imply guaranteed outcomes when the evidence only says something can happe
 Explain the mechanism in ordinary words before using technical terms. Spell out
 unfamiliar acronyms in parentheses, or omit them entirely. Avoid shorthand
 in the headline and graphic. Define every named concept, including in captions.
-Use a specific example and a limitation
-supported by the evidence. Avoid defaulting to payment retries.
+For news, paraphrase only what is stated. Do not add examples, setup steps,
+previous behavior or trade-offs unless explicitly described. Avoid defaulting to payment retries.
 Put a concrete engineering problem or the announcement in one opening line of at most
 16 words. Leave a blank line between sections. Explain the consequences in one or
 two short sentences. Include exactly three consecutive lines in this format
@@ -220,7 +220,7 @@ requirements or guarantees. Never fill in a cut-off sentence.
 Use specific labels of 1–3 words (up to 22 characters) and explanations under
 78 characters. These lines also become the image. Explain the cause, how the
 mechanism works and the practical result. For news, explain the change, impact
-and a suggested check. Show one trade-off. End with a specific question on its own line,
+and scope. For lessons, show one trade-off. End with a specific question on its own line,
 then a blank line and two relevant CamelCase hashtags. Avoid generic definitions,
 section labels like Hook or Takeaway, and filler like "In today's landscape".
 Write plain text. No links, markdown, mentions, hype, engagement bait, calls to follow,
@@ -244,8 +244,10 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
         print("Redrafting once from the same source:", issue or "unsupported detail")
         retry = model(instructions + "\nRewrite with the review feedback in mind. "
                       "Omit unsupported details. Remove specialist abbreviations "
-                      "completely, including from captions. Aim for 130 words.",
-                      {"sources": [evidence(source)], "feedback": feedback, "recent_titles": previous},
+                      "completely, including from captions. Use only the provided excerpt, "
+                      "never the rejected draft, as evidence. Aim for 110 words.",
+                      {"sources": [evidence(source)], "feedback": feedback, "rejected_draft": post,
+                       "recent_titles": previous},
                       {"index": {"type": "integer"}, "post": {"type": "string"}})
         if retry["index"] != 0:
             raise DraftDeclined(source["url"], "No suitable replacement draft. Skipping.")

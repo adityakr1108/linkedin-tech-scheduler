@@ -87,6 +87,12 @@ class TestSources(TestCase):
         with patch("sources.fetch",return_value=items), self.assertRaises(RuntimeError):
             sources.candidates("news",THU,[old])
 
+    def test_prefer_clear_stories(self):
+        hard = dict(title="BYOL ISO SCCM updates", url="https://github.blog/a", evidence=POST)
+        clear = dict(title="Faster builds", url="https://github.blog/b", evidence=POST)
+        with patch("sources.fetch", side_effect=lambda *args: [hard,clear]):
+            self.assertEqual(sources.candidates("news", THU, [])[0], clear)
+
 
 @patch.dict(os.environ, ENV, clear=True)
 class TestPublishing(TestCase):

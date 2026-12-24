@@ -75,6 +75,12 @@ def terms(title):
     return {word for word in words if word not in stop}
 
 
+def specialist_terms(item):
+    # Prefer recent stories that are explainable without a glossary.
+    words = re.findall(r"\b[A-Z]{3,6}\b", item["title"] + " " + item["evidence"])
+    return len(set(words) - {"API", "SQL", "AWS", "URL", "HTTP", "HTTPS", "JSON"})
+
+
 def candidates(topic, now, history):
     used = {canonical(item["url"]) for item in history if item.get("url")}
     titles = [terms(item.get("title", "")) for item in history]
@@ -95,6 +101,8 @@ def candidates(topic, now, history):
         feeds = list(pool.map(lambda pair: fetch(pair, now), FEEDS.items()))
     for feed in feeds:
         feed[:] = [item for item in feed if fresh(item) and len(item["evidence"]) >= 320]
+        # Keep publisher diversity and recency as a tie-break within the latest items.
+        feed[:6] = sorted(feed[:6], key=specialist_terms)
     options = [feed[rank] for rank in range(3) for feed in feeds if len(feed) > rank]
     if not options:
         raise RuntimeError("No fresh, sufficiently detailed source. No post sent.")
