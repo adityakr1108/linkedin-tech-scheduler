@@ -1,0 +1,21 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {formatPost,instructions} from '../post.js';
+
+test('separates the lead, question and tags without changing the copy',()=>{
+  const draft='What if Redis restarts? Suppose the cart lives in Redis. Would you restore it? #Redis #Backend';
+  const formatted='What if Redis restarts?\n\nSuppose the cart lives in Redis.\n\nWould you restore it?\n\n#Redis #Backend';
+  assert.equal(formatPost(draft),formatted);
+  assert.equal(formatPost(formatted),formatted);
+});
+test('keeps steps together and preserves version numbers, link fragments and numbering',()=>{
+  const source='Source: https://example.com/path?q=2.1#testing';
+  const draft='Try v2.1\n- Check the cache.\n* Restart.\n\n1. Measure again.\n2. Compare.\n'+source;
+  assert.equal(formatPost(draft),'Try v2.1\n\n• Check the cache.\n• Restart.\n\n1. Measure again.\n2. Compare.\n\n'+source);
+});
+test('uses the selected style with a topic-specific lead',()=>{
+  assert.match(instructions('brief','news'),/55–90 words/);
+  assert.match(instructions('steps','knowledge'),/three actionable steps/);
+  assert.match(instructions('unknown','knowledge'),/practical checks/);
+  assert.match(instructions('guide','news'),/specific change/);
+});

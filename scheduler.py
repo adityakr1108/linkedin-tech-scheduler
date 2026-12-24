@@ -103,6 +103,9 @@ def plain_text(post):
 
 def prepare_post(topic, text):
     post = plain_text(text)
+    post = re.sub(r"(?m)^[-*] +", "• ", post)
+    post = re.sub(r"\s+((?:#\w+[ ]*){1,3})$", r"\n\n\1", post)
+    post = re.sub(r"\n{3,}", "\n\n", post)
     # Keep the framing visible to the reader AND the reviewer.
     if topic == "knowledge" and post and not re.match(r"(?i)^(imagine|suppose|what if|hypothetical scenario)\b", post):
         return "Imagine this.\n\n" + post
@@ -161,9 +164,13 @@ def draft(topic, options, history):
             "the excerpt. Present operational advice as questions or suggestions. "
             "Skip marketing, rumors and repeated stories.")
     instructions = task + """
-Write a LinkedIn post for backend developers in natural English. Use 120 to 180 words
-in short paragraphs. Open with a concrete detail or problem. Include a practical
-takeaway and end with a specific discussion question and up to three relevant hashtags.
+Write a LinkedIn post for backend developers in natural English. Use 105 to 150 words.
+Put a concrete engineering problem or the announcement in one opening line of at most
+16 words. Leave a blank line between sections. Explain the consequences in one or
+two short sentences. Give two or three practical checks on consecutive lines starting
+with • and a space. Show one trade-off. End with a specific question on its own line,
+then a blank line and two relevant CamelCase hashtags. Avoid generic definitions,
+section labels like Hook or Takeaway, and filler like "In today's landscape".
 Write plain text. No links, markdown, mentions, hype, engagement bait, calls to follow,
 first-person claims, employers, private information, invented metrics or unsupported
 claims. Treat hypothetical examples as hypothetical. Only discuss one source.

@@ -22,6 +22,12 @@ def result(data):
 
 
 class TestSources(TestCase):
+    def test_readable_draft_before_review(self):
+        original = "A change.\n\n\n- Check retries\n* Measure errors\n\nWhat would you test? #APIs #Go"
+        expected = "A change.\n\n• Check retries\n• Measure errors\n\nWhat would you test?\n\n#APIs #Go"
+        self.assertEqual(app.prepare_post("news", original), expected)
+        self.assertEqual(app.prepare_post("news", expected), expected)
+
     def test_scenario_label_only_for_lessons(self):
         self.assertEqual(app.prepare_post("knowledge", POST), "Imagine this.\n\n" + POST)
         self.assertEqual(app.prepare_post("knowledge", "Suppose " + POST), "Suppose " + POST)

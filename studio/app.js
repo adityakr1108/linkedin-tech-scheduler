@@ -1,4 +1,5 @@
-import {CalendarDays, ListFilter, CheckCheck, Clock3, X, ChevronLeft, ChevronRight, Plus, ArrowRight, ArrowLeft, Sparkles, WandSparkles, FileText, LogOut, RefreshCw, Mail, LockKeyhole, Check, Globe2, Search, BookOpen, Newspaper, PenLine, CircleCheck, History, ClipboardCheck, CalendarClock, ShieldCheck, BadgeCheck, Copy, Ellipsis, TriangleAlert, Menu, Archive, List, FlaskConical} from 'lucide';
+import { formatPost, styles } from './post.js';
+import {CalendarDays, ChevronUp, ListOrdered, Hash, Undo2, Monitor, Smartphone, ThumbsUp, MessageSquare, Repeat2, Send, CheckCheck, Clock3, X, ChevronLeft, ChevronRight, Plus, ArrowRight, ArrowLeft, Sparkles, WandSparkles, FileText, LogOut, RefreshCw, Mail, LockKeyhole, Check, Globe2, Search, BookOpen, Newspaper, PenLine, ClipboardCheck, CalendarClock, ShieldCheck, Copy, Ellipsis, Menu, Archive, List, FlaskConical} from 'lucide';
 
 const $=id=>document.getElementById(id);
 const app=$('app'), panel=$('panel');
@@ -146,26 +147,118 @@ function filter(){
     '<div class="empty">'+icon(q?Search:FileText,32)+'<h2>'+(q?'No matches':({queue:'Your queue is clear',scheduled:'No approved posts yet',published:'No publications yet',tests:'No active tests',all:'No posts yet'}[route]))+'</h2><p>'+(q?'Try a different word.':route==='tests'?'Run test-email in GitHub Actions to preview an email.':'Open the calendar to plan your next post.')+'</p>'+button('view:calendar','Open calendar',CalendarDays,'secondary')+'</div>';
 }
 
+let undoText=null;
+
+function composer(writer){
+  return '<div class="line editorHeading"><label for="body">Post text</label>'+
+    button('ai','AI writer',Sparkles,'quiet compact')+'</div>'+
+    '<section id="ai" '+(writer?'':'hidden')+'><div class="line"><label for="notes">Topic &amp; source notes</label>'+
+    square('ai','Collapse AI writer',ChevronUp)+'</div>'+
+    '<textarea id="notes" rows="3" maxlength="2900" placeholder="When should a Redis session expire? Include any facts or source text here."></textarea>'+
+    '<div class="notesHelp"><small>AI cannot open links.</small>'+button('useText','Use post text',FileText,'quiet compact')+'</div>'+
+    '<div class="aiActions"><select id="writingStyle" aria-label="Writing style">'+
+    styles.map(([key,title])=>'<option value="'+key+'">'+title+'</option>').join('')+'</select>'+
+    button('write','Generate draft',Sparkles,'dark')+'</div></section>'+
+    '<section class="editor"><div class="edittools" role="group" aria-label="Post formatting">'+
+    button('format','Format post',WandSparkles,'quiet compact')+'<span class="divider"></span>'+
+    square('bullets','Bulleted list',List)+square('numbered','Numbered list',ListOrdered)+
+    square('hashtag','Insert hashtag',Hash)+square('undoEdit','Undo last change',Undo2)+'</div>'+
+    '<textarea id="body" maxlength="2900" rows="10" placeholder="Start with a question or a problem your readers recognise…"></textarea>'+
+    '<div class="editorMeta"><small id="words"></small><small id="length"></small></div></section>';
+}
+
+function feedCard(){
+  return '<div class="preview"><div class="line"><span>'+li+' LinkedIn preview</span>'+
+    '<div class="devices">'+square('desktop','Desktop preview',Monitor)+square('phone','Phone preview',Smartphone)+'</div></div>'+
+    '<section class="social"><div class="socialhead">'+avatar+
+    '<div><strong>Aditya Kumar</strong><small>Backend Developer</small><small>Just now · '+icon(Globe2,12)+'</small></div>'+icon(Ellipsis)+'</div>'+
+    '<div id="text" dir="auto"></div><div class="socialActions" aria-hidden="true">'+
+    [[ThumbsUp,'Like'],[MessageSquare,'Comment'],[Repeat2,'Repost'],[Send,'Send']].map(([sym,label])=>'<span>'+icon(sym,17)+label+'</span>').join('')+'</div></section></div>';
+}
+
+function updatePreview(value){
+  const text=$('text');
+  text.replaceChildren();
+  text.classList.toggle('emptyText',!value.trim());
+  if(!value.trim())text.textContent='Your post will appear here.';
+  else{
+    // Display links and tags as text. Never give draft content access to the DOM.
+    const tokens=/(https?:\/\/[^\s<>]+|(?<![\p{L}\p{N}_])#[\p{L}\p{N}_]+)/giu;
+    for(const [i,part] of value.split(tokens).entries()){
+      if(i%2){
+        const span=document.createElement('span');
+        span.textContent=part;
+        text.append(span);
+      }else text.append(part);
+    }
+  }
+  if($('length')){
+    const count=value.match(/\S+/g)?.length||0;
+    $('words').textContent=count+' word'+(count===1?'':'s');
+    $('length').textContent=value.length+' / 2900';
+    panel.querySelector('[data-do="undoEdit"]').hidden=undoText===null;
+    panel.querySelector('[data-do="useText"]').hidden=!value.trim();
+  }
+}
+
+function displayPane(mobilePreview,phone){
+  panel.classList.toggle('showPreview',mobilePreview);
+  panel.classList.toggle('phonePreview',phone);
+  for(const [action,pressed] of Object.entries({desktop:!phone,phone,compose:!mobilePreview,show:mobilePreview})){
+    panel.querySelector('[data-do="'+action+'"]')?.setAttribute('aria-pressed',String(pressed));
+  }
+}
+
+function formatSelection(action){
+  const body=$('body'), before=body.value;
+  let start=body.selectionStart,end=body.selectionEnd,insert;
+  if(action==='undoEdit'){
+    if(undoText===null)return;
+    insert=undoText;start=0;end=before.length;
+  }else if(action==='format'){
+    if(!before.trim()){$('feedback').textContent='Write or paste your post first.';body.focus();return}
+    insert=formatPost(before);start=0;end=before.length;
+  }else if(action==='hashtag'){
+    const selection=before.slice(start,end).trim().replace(/^#/,'').replace(/\s+/g,'');
+    insert=(start&&!/\s/.test(before[start-1])?' ':'')+'#'+selection;
+  }else{
+    start=before.slice(0,start).lastIndexOf('\n')+1;
+    if(end===start||before[end-1]!=='\n'){
+      const stop=before.indexOf('\n',end);end=stop===-1?before.length:stop;
+    }else end--;
+    const rows=before.slice(start,end).split('\n');
+    const numbered=action==='numbered', marker=numbered?/^\d+\.\s/:/^•\s/;
+    const remove=rows.every(row=>marker.test(row));
+    insert=rows.map((line,i)=>(remove?'':numbered?(i+1)+'. ':'• ')+line.replace(/^(?:•|-|\d+\.)\s/,'')).join('\n');
+  }
+  if(before.length+insert.length-(end-start)>body.maxLength){$('feedback').textContent='Shorten the post before adding formatting.';return}
+  if(insert===before.slice(start,end)){$('feedback').textContent='Spacing is already tidy.';return}
+  undoText=action==='undoEdit'?null:before;
+  body.setRangeText(insert,start,end,'end');
+  if(action==='format'||action==='undoEdit'){body.setSelectionRange(0,0);body.scrollTop=0}
+  body.focus({preventScroll:true});
+  dirty=true;
+  updatePreview(body.value);
+  $('feedback').textContent='';
+}
+
 let editingPost,dirty=false,selectedDate;
 function openPost(p=null,day='',writer=false,edit=false){
   const choices=slotDates(110).filter(d=>!byDate(d));
   if(!p&&!choices.length){notify('No open publishing slots this year.');return}
   selectedDate=p?.day||day||choices[0];
   const editable=!p||edit, active=p&&isOpen(p);
-  editingPost=p; dirty=false;
+  editingPost=p; dirty=false;undoText=null;
   const title=editable?(p?'Edit post':writer?'AI writer':'New post'):p.test?'Practice draft':'Post details';
   const choose='<label for="day">Publishing slot</label><select id="day">'+choices.map(d=>'<option value="'+d+'" '+(d===selectedDate?'selected':'')+'>'+dateString(d,{weekday:'short',day:'numeric',month:'short',year:'numeric'})+' · '+short(topic(d))+' · 9 AM</option>').join('')+'</select>';
   panel.innerHTML='<div class="paneltitle"><h2>'+title+'</h2>'+square('close','Close',X)+'</div>'+
+    '<div class="paneTabs">'+button('compose',editable?'Write':'Details',PenLine)+button('show','Preview',Globe2)+'</div>'+
     '<div class="split"><div class="formside">'+(p?'<div class="line">'+topicTag(p.topic)+chip(p)+'</div><h3>'+dateString(p.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</h3><p>'+(p.test?'Test only · Cannot publish':'9:00 AM IST · Version '+p.version)+'</p>':choose)+
-    (editable?'<div id="ai" '+(writer?'':'hidden')+'><label for="notes">Topic &amp; source notes</label><textarea id="notes" maxlength="2500" rows="4" placeholder="Add key facts, a technical idea or a source excerpt. Include a link if you want it in the post."></textarea><small>Paste the facts here. AI does not open links.</small>'+
-    button('write','Generate draft',Sparkles,'dark wide')+'</div><div class="line"><label for="body">Post text</label>'+button('ai','AI writer',WandSparkles,'quiet compact')+'</div>'+
-    '<textarea id="body" maxlength="2900" rows="9" placeholder="What would you like to share?"></textarea><small id="length"></small>'+
-    '<p class="note">'+(p?.state==='approved'?'Saving clears your approval. ':'')+'Check the preview and save before approving. Verify any AI-generated claims.</p>':
+    (editable?composer(writer)+'<p class="note">'+(p?.state==='approved'?'Saving clears your approval. ':'')+'Check the preview and save before approving. Verify any AI-generated claims.</p>':
     '<p class="note">'+(active?(p.state==='approved'?'This version is approved. Withdraw approval to put it back in the queue.':'Review the exact text in the preview. Only an approved version can publish.'):'This version is read-only.')+'</p>'+
     (p.state==='claimed'?'<p>LinkedIn receipt unconfirmed. Check your profile before reposting.</p>':'')+
     button('copy','Copy post',Copy,'secondary compact'))+'</div>'+
-    '<div class="preview"><div class="line"><span>LinkedIn preview</span>'+li+'</div><section class="social"><div class="socialhead">'+avatar+
-    '<div><strong>Aditya Kumar</strong><small>Backend Developer</small><small>Just now · '+icon(Globe2,12)+'</small></div>'+icon(Ellipsis)+'</div><div id="text"></div></section></div></div>'+
+    feedCard()+'</div>'+
     '<div class="panelbottom"><div id="feedback" role="alert"></div><div class="actions">'+
     (editable?button('cancel','Cancel',null,'secondary')+button('save','Save for review',Check,'primary'):
       active?button('reject','Reject',X,'danger')+button('edit','Edit',PenLine,'secondary')+button('rewrite','Regenerate',RefreshCw,'secondary')+
@@ -173,17 +266,15 @@ function openPost(p=null,day='',writer=false,edit=false){
   if(editable){
     const body=$('body');
     body.value=p?.body||'';
-    const preview=()=>{
-      $('text').textContent=body.value||'Your post will appear here.';
-      $('length').textContent=body.value.length+' / 2900 characters';
-    };
-    preview();
-    body.oninput=()=>{dirty=true;preview()};
+    body.oninput=()=>{dirty=true;undoText=null;updatePreview(body.value);$('feedback').textContent=''};
     $('notes').oninput=()=>{dirty=true};
     if($('day'))$('day').onchange=e=>selectedDate=e.target.value;
-    if(writer&&p)$('notes').value=p.body.slice(0,2500);
-  } else $('text').textContent=p.body;
+    if(writer&&p)$('notes').value=p.body;
+  }
+  displayPane(!editable,false);
+  updatePreview(p?.body||'');
   if(!panel.open)panel.showModal();
+  if(writer&&!p)$('notes').focus();
   panel.scrollTop=0;
 }
 function closePanel(){
@@ -214,10 +305,16 @@ async function modify(key){
         panel.querySelector('.note').textContent='Approval withdrawn. Review and approve again before publishing.';
         render();
       }
-      const result=await api('generate',{notes:$('notes').value,topic:topic(selectedDate)});
-      $('body').value=result.body;$('body').oninput();
-      $('feedback').textContent='Draft ready. Check all facts before saving.';
-      $('body').scrollIntoView({block:'nearest'});return;
+      const result=await api('generate',{notes:$('notes').value,topic:p?.topic||topic(selectedDate),style:$('writingStyle').value});
+      undoText=$('body').value||null;
+      dirty=true;
+      $('body').value=result.body;updatePreview(result.body);
+      $('body').setSelectionRange(0,0);$('body').scrollTop=0;
+      $('ai').hidden=true;
+      panel.querySelector('.formside').scrollTop=0;
+      panel.querySelector('.preview').scrollTop=0;
+      $('feedback').textContent='Draft ready. Review the facts before saving.';
+      return;
     }
     const body=$('body')?.value;
     const result=await api(key==='save'?(p?'edit':'create'):key,{id:p?.id,version:p?.version,day:selectedDate,body});
@@ -226,9 +323,9 @@ async function modify(key){
     posts=[row,...posts.filter(a=>a.id!==row.id)].sort((a,b)=>b.day.localeCompare(a.day));
     if(!p)month=row.day.slice(0,7)+'-01';
     render();
-    if(key==='save')openPost(row);
+    if(key==='save'){openPost(row);$('feedback').textContent='Saved for review. Approval required.'}
     else panel.close();
-    notify(({save:'Draft saved. Approval required.',approve:row.test?'Practice approval recorded.':'Post approved for 9 AM IST.',reject:'Post rejected.',withdraw:'Approval withdrawn.'})[key]);
+    if(key!=='save')notify(({save:'Draft saved. Approval required.',approve:row.test?'Practice approval recorded.':'Post approved for 9 AM IST.',reject:'Post rejected.',withdraw:'Approval withdrawn.'})[key]);
   }catch(e){if(panel.open)$('feedback').textContent=e.message;else notify(e.message)}
   finally{waiting=false;buttons.forEach(b=>b.disabled=false)}
 }
@@ -253,6 +350,13 @@ document.addEventListener('click',async e=>{
     if(action==='rewrite')await modify('write');
     if(action==='cancel'&&closePanel()&&p)openPost(p);
     if(action==='close')closePanel();
+    if(['format','bullets','numbered','hashtag','undoEdit'].includes(action))formatSelection(action);
+    if(action==='phone'||action==='desktop')displayPane(panel.classList.contains('showPreview'),action==='phone');
+    if(action==='compose'||action==='show')displayPane(action==='show',false);
+    if(action==='useText'){
+      if($('notes').value.trim()&&!confirm('Replace your notes with the current post text?'))return;
+      $('notes').value=$('body').value;$('notes').focus();
+    }
     if(action==='ai'){$('ai').hidden=!$('ai').hidden;if(!$('ai').hidden)$('notes').focus()}
     if(['write','save','approve','reject','withdraw'].includes(action))await modify(action);
     if(action==='copy'){await navigator.clipboard.writeText(p.body);$('feedback').textContent='Copied'}
