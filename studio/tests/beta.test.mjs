@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from '../worker.js';
+import {defaults} from '../plan.js';
 
 const origin='https://studio.adityakr1108.tech',month='2027-01',day=month+'-11';
 function setup(t){
   const sql=new DatabaseSync(':memory:');
   t.after(()=>sql.close());
-  for(const file of ['schema.sql','beta.sql'])sql.exec(readFileSync(file,'utf8'));
+  for(const file of ['schema.sql','beta.sql','schedules.sql'])sql.exec(readFileSync(file,'utf8'));
   function prepare(q){
     const stmt=sql.prepare(q);
     function bind(...args){
@@ -74,6 +75,96 @@ function setup(t){
   }
   return {sql,env,sends,uploads,call,login,begin,invite,issue,fail:()=>{fail=true}};
 }
+
+test('opt-in scheduler isolates members and skips paused, revoked, stale and duplicate runs',async t=>{
+  const x=setup(t);
+  let now=Date.parse(day+'T08:00:00+05:30');
+  t.mock.method(Date,'now',()=>now);
+  const a=await x.login('one'),b=await x.login('two','b'.repeat(64));
+  const schedule=()=>worker.scheduled({scheduledTime:now},x.env);
+  const calls=[];
+  x.env.AI={run:async(model,input)=>{calls.push(input);return {response:'A fresh post on my project.'}}};
+  const plan=defaults(false);
+  assert.deepEqual(a.session.data.plan,plan);
+  await schedule();
+  assert.equal(calls.length,0);
+  plan.paused=false;
+  plan.days[1]={topic:'project',context:'notes'};
+  assert.equal((await a.act('schedule',{plan})).status,400);
+  plan.notes='I wrote a new planner for developers.';
+  plan.perspective='Teachers';
+  plan.mode='cover';
+  const active=(await a.act('schedule',{plan})).data.plan;
+  assert.ok(active.revision);
+  assert.equal((await a.act('schedule',{plan})).status,409);
+  const paused=(await a.act('schedule',{plan:{...active,paused:true}})).data.plan;
+  assert.equal((await b.act('calendar',{month})).data.plan.notes,'');
+  await schedule();
+  assert.equal(calls.length,0);
+  await a.act('schedule',{plan:{...paused,paused:false}});
+  await b.act('schedule',{plan:{...plan,hour:9}});
+  await schedule();
+  await schedule();
+  assert.equal(calls.length,1);
+  assert.match(calls[0].messages[1].content,/Teachers/);
+  const calendar=(await a.act('calendar',{month})).data;
+  assert.equal(calendar.plan.outcome,'Draft ready');
+  assert.equal(calendar.posts[0].topic,'project');
+  assert.equal(calendar.posts[0].mode,'cover');
+  assert.equal(calendar.posts[0].status,'draft');
+  assert.equal((await b.act('calendar',{month})).data.posts.length,0);
+  x.sql.exec('UPDATE beta_members SET revoked_at=1');
+  now+=3600000;
+  await schedule();
+  assert.equal(calls.length,1);
+  assert.equal(x.sends.length,0);
+});
+
+test('member schedules use the selected source, keep references and reject stale results',async t=>{
+  const x=setup(t);
+  const now=Date.parse(day+'T08:00:00+05:30');
+  t.mock.method(Date,'now',()=>now);
+  const a=await x.login('one'),b=await x.login('two','b'.repeat(64));
+  const plan={...defaults(false),paused:false};
+  await a.act('schedule',{plan});
+  plan.days[1]={topic:'news',context:'news'};
+  const newsPlan=(await b.act('schedule',{plan})).data.plan;
+  const url='https://github.blog/changelog/example/';
+  globalThis.fetch.mock.mockImplementation(async()=>new Response('<rss><item><title>Release</title><link>'+url+
+    '</link><pubDate>'+new Date(now-60000).toUTCString()+'</pubDate><description>'+'Facts about the release. '.repeat(8)+'</description></item></rss>'));
+  let calls=0;
+  x.env.AI={run:async(model,input)=>{
+    calls++;
+    if(input.messages[1].content.includes('Release')){
+      assert.equal((await b.act('schedule',{plan:{...newsPlan,paused:true}})).status,200);
+      return {response:'A news update'};
+    }
+    return {response:'How retries work'};
+  }};
+  await worker.scheduled({scheduledTime:now},x.env);
+  assert.equal(calls,2);
+  assert.match((await a.act('calendar',{month})).data.posts[0].body,/Source: https:\/\/aws\.amazon\.com/);
+  assert.equal((await b.act('calendar',{month})).data.posts.length,0);
+});
+
+test('scheduler skips prewritten posts and stays paused across days',async t=>{
+  const x=setup(t);
+  let now=Date.parse(day+'T08:00:00+05:30');
+  t.mock.method(Date,'now',()=>now);
+  const a=await x.login('one');
+  const plan=defaults(false);
+  plan.paused=false;
+  plan.days.fill(plan.days[1]);
+  const active=(await a.act('schedule',{plan})).data.plan;
+  assert.equal((await a.save('Already written')).status,200);
+  let calls=0;
+  x.env.AI={run:async()=>{calls++;return {response:'Unexpected'}}};
+  await worker.scheduled({scheduledTime:now},x.env);
+  assert.equal((await a.act('schedule',{plan:{...active,paused:true}})).status,200);
+  now+=86400000;
+  await worker.scheduled({scheduledTime:now},x.env);
+  assert.equal(calls,0);
+});
 
 test('OAuth requires explicit consent, the initiating browser, a single-use state and a valid invitation',async t=>{
   const x=setup(t);

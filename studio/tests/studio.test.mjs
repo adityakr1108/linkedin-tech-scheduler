@@ -8,6 +8,7 @@ function setup(t){
   const sql=new DatabaseSync(':memory:');
   t.after(()=>sql.close());
   sql.exec(readFileSync('schema.sql','utf8'));
+  sql.exec(readFileSync('schedules.sql','utf8'));
   sql.exec("CREATE TABLE reviews (id TEXT PRIMARY KEY,day TEXT,topic TEXT,member TEXT,test INTEGER,token_hash TEXT,deadline INTEGER,source TEXT,body TEXT,visual TEXT,visual_mode TEXT DEFAULT 'auto',version INTEGER DEFAULT 1,state TEXT DEFAULT 'pending');");
   sql.exec('CREATE UNIQUE INDEX one_live_review ON reviews(day) WHERE test=0');
   sql.exec("CREATE TABLE used_topics(member TEXT,day TEXT,topic TEXT,title TEXT,url TEXT, UNIQUE(member,title), UNIQUE(member,url))");
@@ -38,6 +39,19 @@ function setup(t){
   const signIn=async()=>{const token=await request();return call('verify',{code},token)};
   return {call,request,signIn,code:()=>code,sql,advance:n=>{now+=n}};
 }
+test('owner schedule keeps default days and rejects stale or invalid updates',async t=>{
+  const x=setup(t),{cookie}=await x.signIn();
+  const plan=(await x.call('list',null,cookie)).data.plan;
+  assert.equal(plan.paused,false);
+  assert.equal(plan.days[4].context,'news');
+  assert.equal((await x.call('schedule',{plan})).code,401);
+  assert.equal((await x.call('schedule',{plan:{...plan,hour:9}},cookie)).code,400);
+  const save=await x.call('schedule',{plan:{...plan,paused:true}},cookie);
+  assert.equal(save.code,200);
+  assert.equal((await x.call('list',null,cookie)).data.plan.paused,true);
+  assert.equal((await x.call('schedule',{plan},cookie)).code,409);
+});
+
 test('authenticates only the owner and only in the requesting browser',async t=>{
   const x=setup(t);
   assert.equal((await x.call('list')).code,401);

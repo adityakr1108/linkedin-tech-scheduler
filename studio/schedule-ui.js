@@ -1,0 +1,98 @@
+import {weekdays,contexts,formats,images} from './plan.js';
+import {typeOptions} from './post-types.js';
+
+const options=map=>Object.entries(map).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('');
+const order=[1,2,3,4,5,6,0];
+const hours=Array.from({length:24},(_,h)=>(h%12||12)+':00 '+(h<12?'AM':'PM'));
+export function openSchedule(plan,owner,save){
+  const dlg=document.createElement('dialog');
+  dlg.className='planner';
+  dlg.setAttribute('aria-labelledby','plan-title');
+  const off=plan.paused;
+  dlg.innerHTML=`
+    <div class="plan-head"><h2 id="plan-title">Scheduler</h2><button type="button" aria-label="Close scheduler">×</button></div>
+    <div class="plan-body">
+      <div class="plan-status"><div><strong>${off?'Paused':'Active'}</strong>
+      <p>${off?'No automatic AI usage'+(owner?', reminders or publishing':'')+'. Your existing drafts stay in Studio.':
+      owner?'Drafts at 8 AM. Only approved posts publish at 9 AM IST.':'Private drafts only. You choose when to publish.'}</p></div>
+      ${off?'':'<button id="pause-plan" type="button">Pause schedule</button>'}</div>
+      <p id="plan-last" hidden></p>
+      <div class="plan-week"><h3>Weekly plan</h3><button type="button" id="all-days">Every day</button></div>
+      <div class="plan-grid plan-labels"><span>Day</span><span>Post type</span><span>Source</span></div>
+      ${order.map(i=>`<div class="plan-grid plan-row"><label><input type="checkbox" value="${i}">${weekdays[i].slice(0,3)}</label>
+        <select aria-label="${weekdays[i]} post type">${typeOptions()}</select>
+        <select aria-label="${weekdays[i]} source">${options(contexts)}</select></div>`).join('')}
+      <p>Studio skips dates that already have a post. Missed drafts won’t run later.</p>
+      <label id="plan-source">Source notes for all “My own notes” days<textarea id="plan-notes" rows="4" maxlength="2000" placeholder="Add at least 20 characters of facts, examples or project details."></textarea></label>
+      <h3>Draft preferences</h3>
+      <div class="plan-prefs">
+        ${owner?'':'<label>Draft time · IST<select id="plan-hour">'+options(hours)+'</select></label>'}
+        <label>Writing style<select id="plan-style">${options(formats)}</select></label>
+        <label>Attachment<select id="plan-image">${options(images)}</select></label>
+      </div>
+      <label>Audience &amp; perspective <small>Optional</small><textarea rows="2" id="plan-angle" maxlength="240" placeholder="For example, explain trade-offs to developers building their first API."></textarea></label>
+      <p>${owner?'Pausing also stops reminders and scheduled publishing on custom dates. Approved posts expire if still paused at 9 AM IST.':'Enabled schedules use Cloudflare AI even when signed out. Review drafts before choosing Publish now.'} Keep private information out of your notes. Manual AI actions still use tokens.</p>
+    </div>
+    <div class="plan-foot"><span role="alert"></span>${off?'<button id="keep-off">Save paused</button>':''}
+    <button id="save-plan">${off?(plan.revision?'Save &amp; resume':'Enable schedule'):'Save changes'}</button></div>`;
+  document.body.append(dlg);
+  const get=s=>dlg.querySelector(s);
+  const rows=[...dlg.querySelectorAll('.plan-row')].map(row=>{
+    const check=row.querySelector('input'),day=Number(check.value),[type,source]=row.querySelectorAll('select');
+    const rule=plan.days[day];
+    check.checked=!!rule;
+    type.value=rule?.topic||'knowledge';
+    source.value=rule?.context||'library';
+    return {check,day,type,source};
+  });
+  const sync=()=>{
+    for(const {check,type,source} of rows)type.disabled=source.disabled=!check.checked;
+    get('#plan-source').hidden=!rows.some(r=>r.check.checked&&r.source.value==='notes');
+  };
+  dlg.onchange=sync;
+  get('#all-days').onclick=()=>{for(const r of rows)r.check.checked=true;sync()};
+  if(!owner)get('#plan-hour').value=plan.hour;
+  get('#plan-angle').value=plan.perspective;
+  get('#plan-notes').value=plan.notes;
+  get('#plan-style').value=plan.style;
+  get('#plan-image').value=plan.mode;
+  if(plan.lastDay){
+    get('#plan-last').hidden=false;
+    get('#plan-last').textContent='Last run · '+plan.lastDay+' · '+plan.outcome;
+  }
+  let saving=false;
+  async function submit(paused,immediate=false){
+    if(saving)return;
+    const warn=get('[role="alert"]');
+    const next={...plan,paused};
+    if(!immediate){
+      next.days=Array(7).fill(null);
+      for(const {check,day,type,source} of rows)if(check.checked)next.days[day]={topic:type.value,context:source.value};
+      if(!paused&&!next.days.some(Boolean)){warn.textContent='Select at least one day.';return}
+      next.notes=get('#plan-notes').value.trim();
+      if(!get('#plan-source').hidden&&next.notes.length<20){
+        warn.textContent='Add at least 20 characters of source notes.';get('#plan-notes').focus();return;
+      }
+      next.perspective=get('#plan-angle').value.trim();
+      next.hour=owner?8:Number(get('#plan-hour').value);
+      next.style=get('#plan-style').value;
+      next.mode=get('#plan-image').value;
+    }
+    saving=true;
+    dlg.setAttribute('aria-busy','true');
+    warn.textContent='';
+    try{await save(next);dlg.close()}
+    catch(err){warn.textContent=err.message}
+    finally{saving=false;dlg.removeAttribute('aria-busy')}
+  }
+  if(off)get('#keep-off').onclick=()=>submit(true);
+  else get('#pause-plan').onclick=()=>submit(true,true);
+  get('#save-plan').onclick=()=>submit(false);
+  get('.plan-head button').onclick=()=>{if(!saving)dlg.close()};
+  dlg.oncancel=e=>{if(saving)e.preventDefault()};
+  const cleanup=()=>{window.removeEventListener('pagehide',cleanup);dlg.remove()};
+  dlg.onclose=cleanup;
+  window.addEventListener('pagehide',cleanup);
+  sync();
+  dlg.showModal();
+}

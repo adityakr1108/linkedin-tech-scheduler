@@ -97,6 +97,7 @@ class TestSources(TestCase):
 @patch.dict(os.environ, ENV, clear=True)
 class TestPublishing(TestCase):
     def setUp(self):
+        self.plan = self.enterContext(patch("scheduler.live_plan", return_value={"configured": False, "paused": False}))
         self.enterContext(patch("builtins.print"))
         self.api = self.enterContext(patch("scheduler.api"))
         self.enterContext(patch("scheduler.summary"))
@@ -104,6 +105,40 @@ class TestPublishing(TestCase):
         self.clock.now.return_value = MON
         self.api.side_effect = [{"sub": "member123"}, {"approved": True, "version": 3, "body": POST},
                                 "urn:li:share:123", {"ok": True}]
+
+    def test_pause_precedes_author_ai_reminders_and_publish(self):
+        self.plan.return_value = {"paused": True}
+        app.publish(MON)
+        with patch.dict(os.environ, SCHEDULE="30 2 * * *"):
+            app.send_for_review(MON.replace(hour=2))
+        self.api.assert_not_called()
+
+    def test_pause_during_generation_skips_next_model_call(self):
+        self.plan.return_value = dict(paused=True)
+        with patch.dict(os.environ, SCHEDULE="30 2 * * *"), self.assertRaisesRegex(RuntimeError, "paused"):
+            app.model("Review", {}, {})
+        self.api.assert_not_called()
+
+    def test_configured_nonstandard_day(self):
+        rule = dict(topic="project", context="notes", notes="I made an app for planning posts.",
+                    style="brief", perspective="Writers", prompt="Explain the project.")
+        self.plan.return_value = dict(paused=False, configured=True, rule=rule, revision="v2")
+        self.api.side_effect = [{"sub":"member123"}, {"reserved":False}, {"history":[]}, {"sent":True}]
+        with patch.dict(os.environ, SCHEDULE="30 2 * * *"), patch("scheduler.model",
+                side_effect=[{"post":"I made a post planner."}, {"approved":True}]) as model:
+            app.send_for_review(MON.replace(day=29,hour=2))
+        payload = self.api.call_args_list[-1].args[2]
+        self.assertEqual(payload["topic"], "custom")
+        self.assertEqual(payload["revision"], "v2")
+        self.assertEqual(payload["source"]["url"], "")
+        self.assertIn("55–90", model.call_args_list[0].args[0])
+
+    def test_off_day_skips_default_draft(self):
+        self.plan.return_value = dict(paused=False, configured=True, rule=None)
+        self.api.side_effect = [{"sub":"member123"}, {"reserved":False}]
+        with patch.dict(os.environ, SCHEDULE="30 2 * * *"):
+            app.send_for_review(MON.replace(hour=2))
+        self.assertEqual(self.api.call_count, 2)
 
     def test_scheduled(self):
         app.publish(MON)

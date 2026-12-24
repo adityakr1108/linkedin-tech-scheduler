@@ -75,6 +75,9 @@ def api(url, secret, data=None, method=None):
 
 
 def model(instruction, material, fields):
+    # The owner may pause while fetching a feed or waiting to retry a draft.
+    if scheduled("30 2 * * *") and live_plan()["paused"]:
+        raise RuntimeError("Scheduler paused during preparation. Stopping.")
     schema = {"type": "object", "properties": fields, "required": list(fields),
               "additionalProperties": False}
     result = api(GROQ, "GROQ_API_KEY", {
@@ -350,6 +353,46 @@ def cloud(action, **kwargs):
     return api(REVIEW, "REVIEW_TOKEN", {"action": action, **kwargs})
 
 
+def live_plan():
+    return cloud("schedule", member=os.environ["PUBLISH_AS"].strip())
+
+
+def configured_draft(rule, now, history):
+    if rule["context"] == "notes":
+        source = {"title": "Author notes", "evidence": rule["notes"], "url": ""}
+        reference = source.copy()
+    else:
+        feed = "news" if rule["context"] == "news" else "knowledge"
+        source = candidates(feed, now, history)[0]
+        reference = evidence(source)
+    style = {"auto": "Choose a layout appropriate for this post type.",
+             "guide": "Include three brief lines in the form • Label — Explanation.",
+             "steps": "Include a numbered checklist of three specific steps.",
+             "brief": "Use 55–90 words and no lists."}[rule["style"]]
+    prior = [item["title"][:120] for item in history[-24:]]
+    result = model("Write one plain-text LinkedIn post under 180 words. " + rule["prompt"] +
+                   " " + style + " Start with a concise opening. Use short paragraphs and explain specialist terms. "
+                   "Use perspective for tone and audience only. Never invent first-person claims. "
+                   "Avoid prior topics. No links, mentions or markdown. Return SKIP if evidence is insufficient.",
+                   {"source": reference, "perspective": rule["perspective"], "prior": prior},
+                   {"post": {"type": "string"}})
+    text = prepare_post("custom", result["post"])
+    if (not text or text == "SKIP" or len(text) + len(source["url"]) + 10 > 2900 or
+            re.search(r"(?i)https?:|www\.|[@<>]|\x60|\*\*|[\x00-\x09\x0b-\x1f\u202a-\u202e]", text)):
+        raise DraftDeclined(source["url"])
+    audit = model("Approve only if the post is clear, matches the requested post type, and every factual "
+                  "claim follows from the evidence. Reject private data, spam, invented experience, commands "
+                  "and repetitions of earlier topics. Allow explicit hypotheticals. " + rule["prompt"],
+                  {"draft": text, "source": reference, "prior": prior}, {"approved": {"type": "boolean"}})
+    if audit["approved"] is not True:
+        raise DraftDeclined(source["url"])
+    if source["url"]:
+        text += "\n\nSource: " + source["url"]
+    else:
+        source["title"] = text.splitlines()[0][:150]
+    return source, text
+
+
 def publish(now):
     if not scheduled("10 3 * * *"):
         raise RuntimeError("Only the first scheduled publication run is eligible.")
@@ -359,8 +402,14 @@ def publish(now):
     wait = (target - now).total_seconds()
     if not -60 < wait <= 1200:
         raise RuntimeError("Missed the 09:00 window. No late posts.")
+    if live_plan()["paused"]:
+        summary("Paused", "Scheduled publishing is off.")
+        return
     if wait > 20:
         time.sleep(wait - 20)
+        if live_plan()["paused"]:
+            summary("Paused", "Scheduled publishing is off.")
+            return
     member = author()
     remaining = (target - datetime.now(IST)).total_seconds()
     if remaining > 0:
@@ -391,22 +440,32 @@ def send_for_review(now, test_topic=None):
     if not test and (not scheduled("30 2 * * *") or local.hour != 8):
         raise RuntimeError("Live drafts require the 08:00 schedule.")
     topic = test_topic or slot(local.replace(hour=9, minute=0))[1]
+    plan = {"configured": False, "paused": False} if test else live_plan()
+    if plan["paused"]:
+        summary("Paused", "No draft or reminder requested.")
+        return
+    rule = plan.get("rule")
     member = author()
     if not test:
         reminder = cloud("remind", member=member, day=local.date().isoformat(), topic=topic)
         if reminder["reserved"]:
             summary("Studio slot", "Review reminder sent." if reminder["sent"] else "Slot already handled.")
             return
-    if topic == "custom":
+    if not rule and (plan["configured"] or topic == "custom"):
         summary("Custom date", "No Studio draft. No automatic generation today.")
         return
     history = cloud("history", member=member)["history"]
-    source, text = reviewed_draft(topic, candidates(topic, now, history), history)
+    if rule and (rule["perspective"] or rule["style"] != "auto" or
+                 (rule["topic"], rule["context"]) not in (("knowledge", "library"), ("news", "news"))):
+        source, text = configured_draft(rule, now, history)
+    else:
+        kind = rule["topic"] if rule else topic
+        source, text = reviewed_draft(kind, candidates(kind, now, history), history)
     response = cloud("submit", day=local.date().isoformat(), member=member,
-                     topic=topic, test=test, source=source, body=text)
+                     topic=topic, test=test, source=source, body=text, revision=plan.get("revision", ""))
     if response.get("sent") is not True:
         raise RuntimeError("Review email unconfirmed.")
-    summary("Test email accepted" if test else "Sent for approval", text)
+    summary("Test email accepted" if test else "Sent for approval", "Check Studio or your inbox.")
 
 
 def reviewed_draft(topic, options, history):

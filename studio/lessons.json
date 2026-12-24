@@ -1,0 +1,102 @@
+[
+  [
+    "Safe retries",
+    "https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/",
+    "After a timeout the server may already have committed the operation. A new request ID represents a new intent, even with identical parameters. Never reject an operation merely because its ID is new. For the same caller, same ID and same parameters, return an equivalent response without repeating the mutation. Reject reuse of the SAME ID with changed parameters. Record the request ID atomically with the mutation."
+  ],
+  [
+    "Go cancellation",
+    "https://go.dev/doc/database/cancel-operations",
+    "Pass a request context to QueryContext. Derive a timeout with context.WithTimeout and defer cancel to release resources. A child can stop early when its parent is cancelled."
+  ],
+  [
+    "Reading a PostgreSQL query plan",
+    "https://www.postgresql.org/docs/current/using-explain.html",
+    "EXPLAIN shows estimates. EXPLAIN ANALYZE runs the statement and adds observed rows and timing. Compare row estimates with actual counts. Avoid running writes just to inspect a plan."
+  ],
+  [
+    "Redis cache invalidation",
+    "https://redis.io/docs/latest/develop/using-commands/keyspace/",
+    "A key can expire after its TTL. Overwriting it with SET normally clears an existing expiry. Consider SET with EX for writes that must expire."
+  ],
+  [
+    "Vector search recall",
+    "https://github.com/pgvector/pgvector",
+    "Exact nearest-neighbor search is the pgvector default. Approximate indexes trade some recall for speed. Compare the top results against exact search on representative queries before changing the index."
+  ],
+  [
+    "Retries under load",
+    "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/",
+    "If every client retries at the same time it can amplify a traffic spike. Cap attempts, use exponential backoff with jitter and avoid retries at multiple layers. Retry only safe operations."
+  ],
+  [
+    "Closing database rows",
+    "https://go.dev/doc/database/querying",
+    "When querying multiple rows, handle query errors before deferring rows.Close, check each Scan error and inspect rows.Err after iteration. An empty result and a broken connection need different handling."
+  ],
+  [
+    "Composite indexes",
+    "https://www.postgresql.org/docs/current/indexes-multicolumn.html",
+    "Column order matters for multicolumn B-tree indexes. Equality filters on leading columns followed by a range filter can limit the scan. Test plans against real query patterns."
+  ],
+  [
+    "Preventing lost updates",
+    "https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match",
+    "When two clients edit the same representation, a strong ETag with If-Match can prevent overwriting a newer version. On a failed precondition the server can return 412 so the client can refetch and reconcile."
+  ],
+  [
+    "Redis pipelining",
+    "https://redis.io/docs/latest/develop/using-commands/pipelining/",
+    "Pipelining sends several commands before waiting for replies to reduce round trips. Keep batches bounded because the server queues replies. Pipelining alone does not provide atomicity."
+  ],
+  [
+    "Connection pools in Go",
+    "https://go.dev/doc/database/manage-connections",
+    "sql.DB manages a pool. SetMaxOpenConns bounds open connections, so callers can wait for capacity. Inspect DB.Stats for contention and avoid holding one connection while waiting for another."
+  ],
+  [
+    "Reliable event delivery",
+    "https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html",
+    "A database write and a message publish can fail independently. Write an outbox row in the same transaction as the business change, relay it separately, and design consumers for possible duplicates."
+  ],
+  [
+    "Partial indexes",
+    "https://www.postgresql.org/docs/current/indexes-partial.html",
+    "A partial index covers rows matching a predicate, for example outstanding orders. A query must imply that predicate in a way the planner recognizes to use the index."
+  ],
+  [
+    "Concurrent Python tasks",
+    "https://docs.python.org/3/library/asyncio-task.html#task-groups",
+    "An asyncio.TaskGroup waits for its tasks on exit. A non-cancellation exception in one task normally cancels its siblings. Use this when related operations should succeed or fail together."
+  ],
+  [
+    "Checking Go concurrency",
+    "https://go.dev/doc/articles/race_detector",
+    "go test -race detects races in executed code paths. A clean run does not establish that an untested path is race-free. Exercise representative concurrent workloads."
+  ],
+  [
+    "Data pipeline reruns",
+    "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html",
+    "A retried task should produce the same outcome. Prefer an upsert to blindly inserting duplicate rows and read a specific partition instead of the latest data."
+  ],
+  [
+    "Handling serialization failure",
+    "https://www.postgresql.org/docs/current/mvcc-serialization-failure-handling.html",
+    "A PostgreSQL serialization failure can require retrying the complete transaction, including logic that chose values to write. Retrying only the final statement can reuse a stale decision."
+  ],
+  [
+    "Testing a retrieval system",
+    "https://github.com/pgvector/pgvector#monitoring",
+    "Measure approximate retrieval recall against exact search for the same query and dataset. Keep latency and result overlap separate. A fast retrieval path can still omit relevant context."
+  ],
+  [
+    "Streaming large files",
+    "https://docs.python.org/3/tutorial/inputoutput.html#methods-of-file-objects",
+    "Calling read without a size can pull an entire file into memory. For a line-oriented input, iterate over the file and process records incrementally. Avoid collecting every record into another list."
+  ],
+  [
+    "HTTP revalidation",
+    "https://www.rfc-editor.org/rfc/rfc9110.html#name-if-none-match",
+    "For a conditional GET, send the stored ETag in If-None-Match. A matching representation can produce 304 without the response body, allowing the client to reuse its cached copy."
+  ]
+]

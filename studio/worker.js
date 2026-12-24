@@ -1,5 +1,7 @@
 import {complete} from './writer.js';
 import {beta,cleanBeta} from './beta.js';
+import {readPlan,savePlan} from './schedule-store.js';
+import {draftMembers} from './member-scheduler.js';
 import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
 import {validType} from './post-types.js';
@@ -61,9 +63,10 @@ async function generate(env,data){
 export async function content(env,action,data){
   const db=env.DB, member=env.STUDIO_MEMBER?.trim();
   if(!member)return error('Profile binding unavailable.',503);
+  if(action==='schedule')return savePlan(db,member,data.plan);
   if(action==='list'){
     const {results}=await db.prepare('SELECT '+columns+' FROM reviews WHERE member=? AND (test=0 OR deadline>?) ORDER BY day DESC,deadline DESC').bind(member,Date.now()).all();
-    return json({posts:results,now:Date.now()});
+    return json({posts:results,now:Date.now(),plan:await readPlan(db,member,true)});
   }
   if(data.topic!==undefined&&!validType(data.topic))return error('Choose a valid post type.');
   if(action==='generate'){
@@ -131,7 +134,10 @@ async function handle(req,env){
   return content(env,action,data);
 }
 export default {
-  async scheduled(event,env){await cleanBeta(env.DB)},
+  async scheduled(event,env){
+    await cleanBeta(env.DB);
+    await draftMembers(env,event.scheduledTime);
+  },
   async fetch(req,env){
     let result;
     try {result=await handle(req,env)}

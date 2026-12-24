@@ -2,6 +2,7 @@ import {mkdir,copyFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 await mkdir('public',{recursive:true});
 await copyFile('beta.css','public/beta.css');
+await copyFile('schedule.css','public/schedule.css');
 // Compile the administration screens out of the public member bundle.
 for(const admin of [false,true]){
   await build({entryPoints:['beta-app.js'],outfile:admin?'public/beta/tools.js':'public/beta.js',

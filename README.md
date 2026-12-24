@@ -1,5 +1,17 @@
 # LinkedIn reviews for Aditya Kumar
 
+## Personal schedules
+
+Open **Scheduler** from the owner sidebar or next to **New post** on a member calendar. Check individual weekdays or select **Every day**. Each selected day has a post type and a source. Writing style, attachment and perspective apply across the week. Days using **My own notes** share the same facts. Update the notes when you want a new topic. Automatic news uses recent first-party feeds. A slot may stay empty if the scheduler cannot find fresh material.
+
+**Pause schedule** takes effect immediately for future runs, preserving the last saved plan and existing drafts. **Save paused** edits the plan without activating it. **Save & resume** restarts future slots. Missed slots expire. Already submitted provider requests cannot be recalled. The shared cron and GitHub triggers still check eligibility, but paused accounts make no automatic model calls. Manual generation and tests still use AI.
+
+Members start paused. **Enable schedule** opts into private drafts at the selected hour in India, even after signing out. Only **Publish now** shares a member post. Existing posts, revoked accounts and repeated triggers for the same date are skipped. The scheduler shows the most recent attempt. Member generation shares the hourly AI limit.
+
+The owner keeps the 8 AM IST review and 9 AM IST publication windows. Weekday selections control draft generation. Existing manual slots still get reminders and can publish with approval. Pausing also blocks reminders and new publication claims for all dates. Resume before the relevant run to use a pending slot.
+
+Apply `studio/schedules.sql` after the beta tables and before upgrading the portfolio API, Actions runner and Studio Worker. The owner and member schedules use separate tables in the shared D1 database.
+
 ## Private member beta
 
 Use **Members → Manage** in the owner workspace to change access. **Revoke access** signs the member out everywhere and blocks future sign-ins, including attempts with a fresh invitation. **Restore access** allows a new LinkedIn sign-in and keeps the existing calendar. **Remove member** requires typing `REMOVE` and permanently deletes the membership, sessions, directory entry, drafts and Studio publishing records. The person needs an unused invitation to rejoin. These controls do not change posts on LinkedIn or cancel requests already sent to LinkedIn.
@@ -12,20 +24,20 @@ Sign in at [the owner workspace](https://studio.adityakr1108.tech) and select **
 
 Members pick a date on their own calendar, write a draft or supply notes for AI, choose an image style and select **Save draft**. For immediate public sharing, select **Review post**, check the name, text and graphic, then select **Publish now**. The date is a planning label. There is no beta auto-publishing job. Check LinkedIn before taking any action on an unconfirmed submission. Account → Sign out deletes the current session. Account → Delete workspace removes that membership, all its sessions and its Studio posts. Returning after deletion requires a new invitation.
 
-The beta uses separate D1 tables in `studio/beta.sql`. Apply them once before deploying. Configure the LinkedIn app with Sign In with LinkedIn using OpenID Connect and Share on LinkedIn. Register exactly `https://studio.adityakr1108.tech/beta/callback`. See [privacy and terms](https://studio.adityakr1108.tech/beta/privacy). Set the Worker secrets `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` and `BETA_SESSION_KEY` (32 random bytes encoded as standard Base64). Never collect tokens from members. Encrypted tokens are session-only, with at most 12 hours of access. The hourly Worker trigger only cleans expired sessions, invitations and OAuth states. Clear beta sessions on key rotation. Keep the owner's personal workflow credentials separate.
+The beta uses separate D1 tables in `studio/beta.sql`. Apply them once before deploying. Configure the LinkedIn app with Sign In with LinkedIn using OpenID Connect and Share on LinkedIn. Register exactly `https://studio.adityakr1108.tech/beta/callback`. See [privacy and terms](https://studio.adityakr1108.tech/beta/privacy). Set the Worker secrets `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` and `BETA_SESSION_KEY` (32 random bytes encoded as standard Base64). Never collect tokens from members. Encrypted tokens are session-only, with at most 12 hours of access. The hourly Worker trigger cleans expired sessions, invitations and OAuth states and prepares opted-in private drafts. Clear beta sessions on key rotation. Keep the owner's personal workflow credentials separate.
 
 ### Owner account
 
-Monday’s post teaches an engineering lesson. Thursday’s post covers a recent technology announcement. The workflow publishes the approved text and attachment for the selected date and profile.
+By default, Monday teaches an engineering lesson and Thursday covers a recent technology announcement. The workflow publishes the approved text and attachment for the selected date and profile.
 
 ## [Open Studio](https://studio.adityakr1108.tech)
 
 Use the owner Gmail address and enter the eight-digit sign-in code in the same browser within ten minutes. Each code works once. Sessions last twelve hours. Sign out on shared devices.
 
-- Select any upcoming date in **Calendar**, or choose **New post** and set the date. All posts run at 9 AM IST. Monday and Thursday keep their regular categories. Other dates accept either category and stay empty unless you create a draft. Moving a draft clears its approval and expires the earlier email link. **Generate with AI** uses the notes you paste. Include source text for news because the writer does not fetch URLs.
+- Select any upcoming date in **Calendar**, or choose **New post** and set the date. All posts run at 9 AM IST. Your scheduler controls recurring drafts. You can add a manual post on any open date. Moving a draft clears its approval and expires the earlier email link. **Generate with AI** uses the notes you paste. Include source text for news because the writer does not fetch URLs.
 - **Auto** draws a diagram for recognized engineering topics and a branded headline cover for other topics and news. You can select **Headline cover** or **Text only**. View the image in Studio or on the private page linked from the review email. Approval stores the exact PNG shown. Upload failure stops the post. Older text-only approvals stay text-only.
 - Check the LinkedIn preview, select **Save for review**, then **Approve** to schedule that exact version. Saving an edit or regenerating an approved post clears approval. **Withdraw approval** returns a scheduled post to the review queue.
-- Each date holds one post. At 8 AM the scheduler requests a reminder for a saved draft instead of generating another one. Rejecting a draft permanently skips that slot. A post approved in advance stays scheduled until you withdraw it, change it or reject it.
+- Each date holds one post. At 8 AM the scheduler requests a reminder for a saved draft instead of generating another one. Rejecting a draft permanently skips that slot. An approved post can publish only while the scheduler is active.
 - **Published** tracks confirmations received by this scheduler. Check LinkedIn before retrying an unconfirmed post. **Test drafts** are separate and cannot publish.
 
 ### Maintaining Studio

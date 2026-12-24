@@ -105,6 +105,7 @@ function valid(day){
   const time=Date.parse(day+'T00:00:00Z');
   return /^\d{4}-\d\d-\d\d$/.test(day)&&Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===day;
 }
+import {readPlan,savePlan} from './schedule-store.js';
 async function memberAction(env,s,action,data){
   const db=env.DB;
   if(action==='calendar'){
@@ -112,9 +113,10 @@ async function memberAction(env,s,action,data){
     const {results}=await db.prepare('SELECT '+fields+' FROM beta_posts WHERE member=? AND day BETWEEN ? AND ? ORDER BY day')
       .bind(s.member,data.month+'-01',data.month+'-31').all();
     const recent=await db.prepare('SELECT topic FROM beta_posts WHERE member=? ORDER BY modified DESC,rowid DESC LIMIT 1').bind(s.member).first();
-    return json({name:s.name,tag:s.tag,posts:results,defaultType:recent?.topic||'custom'});
+    return json({name:s.name,tag:s.tag,posts:results,plan:await readPlan(db,s.member,false),defaultType:recent?.topic||'custom'});
   }
   if(data.tag!==s.tag)return error('Your account changed. Refresh before continuing.',403);
+  if(action==='schedule')return savePlan(db,s.member,data.plan,s);
   if(action==='logout'||action==='disconnect'){
     if(action==='disconnect'){
       if(data.confirm!==true)return error('Confirm deletion.');
@@ -227,7 +229,7 @@ export async function beta(req,env,url){
   }
   if(req.method==='GET'&&(adminPage||['/beta','/beta/','/beta/privacy'].includes(path))){
     const entry=adminPage?'/beta/tools.js':'/beta.js';
-    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · Private beta</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><script type="module" src="'+entry+'"></script></head><body><main id="app">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
+    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · Private beta</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><link rel="stylesheet" href="/schedule.css"><script type="module" src="'+entry+'"></script></head><body><main id="app">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
   }
   if(req.method!=='POST'||req.headers.get('Origin')!==url.origin||req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
   const action=path.slice(6),size=action==='publish'?750000:24000;

@@ -6,8 +6,8 @@ preview_urls = false
 routes = [{ pattern = "studio.adityakr1108.tech", custom_domain = true }]
 
 [triggers]
-# Delete expired login data only. This does not publish anything.
-crons = ["17 * * * *"]
+# Hourly on the hour in India. Clean sessions and prepare opt-in member drafts.
+crons = ["30 * * * *"]
 
 [assets]
 directory = "./public"

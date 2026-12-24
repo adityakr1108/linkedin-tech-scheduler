@@ -1,4 +1,6 @@
 import {typeName,typeHint,typeOptions} from './post-types.js';
+import {openSchedule} from './schedule-ui.js';
+import {defaults} from './plan.js';
 import {drawVisual,snapshot} from './visual.js';
 import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send} from 'lucide';
 
@@ -25,7 +27,7 @@ async function call(action,data={}){
   const r=await fetch('/beta/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,tag})});
   const result=await r.json();
   if(!__OWNER_TOOLS__&&r.status===401&&tag){
-    tag='';user='';posts=[];panel.close();panel.replaceChildren();login();
+    tag='';user='';posts=[];panel.close();document.querySelector('.planner')?.close();panel.replaceChildren();login();
     throw Error('Your session has ended. Sign in again to continue.');
   }
   if(!r.ok)throw Object.assign(Error(result.error||'Please try again.'),{status:r.status});
@@ -48,7 +50,7 @@ function privacy(){
     '<p>Aditya Kumar operates this private beta. By connecting, you agree to use it only for your own LinkedIn profile and content you have the right to share.</p>'+
     '<h2>When you sign in</h2><p>LinkedIn provides your member ID, display name and posting authorization on each sign-in. Studio uses your ID to keep your workspace separate. Your name and access token are encrypted in your session for up to 12 hours. Signing out deletes that session. Expired rows are cleared hourly.</p>'+
     '<h2>Member directory</h2><p>To manage beta access, the owner can see your LinkedIn display name, join date, last sign-in, last Studio activity, session status and number of confirmed posts. Your name is stored separately in encrypted form and refreshed at sign-in. The directory retains the latest activity time and does not show your post text or tokens. Delete your workspace to remove this information.</p>'+
-    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, consent date, calendar text, post types, image choices and publishing status until you delete your account or the owner removes your membership. The owner can revoke access and end all sessions while keeping your workspace for later restoration. If you use AI, the post type, source notes and optional perspective you submit are sent to Cloudflare Workers AI to write a draft. Keep confidential information out of your notes. Review generated content for errors.</p>'+
+    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, consent date, calendar text, post types, image choices and publishing status until you delete your account or the owner removes your membership. The owner can revoke access and end all sessions while keeping your workspace for later restoration. If you use AI, the post type, source notes and optional perspective you submit are sent to Cloudflare Workers AI to write a draft. Enabling the scheduler stores your preferences and notes and lets Cloudflare AI prepare private drafts using those details and recent openings even when signed out. Pause in Scheduler to stop future runs. Keep confidential information out of your notes. Review generated content for errors.</p>'+
     '<h2>When you publish</h2><p>Only your final Publish now action sends the selected text and optional graphic to LinkedIn for public sharing. Planning a date never publishes a post.</p>'+
     '<h2>Leave the beta</h2><p>Choose Account → Delete workspace to remove your Studio data and sessions. You can also revoke access in LinkedIn settings. Deleting Studio data leaves posts already on LinkedIn in place. For access or deletion requests, contact <a href="mailto:contact@adityakr1108.tech">contact@adityakr1108.tech</a>.</p></article>');
 }
@@ -75,25 +77,32 @@ const status={draft:'Draft',published:'Published',unconfirmed:'Check LinkedIn',s
 async function calendar(target=month){
   const result=await call('calendar',{month:target});
   if(tag&&tag!==result.tag){location.reload();return}
+  const plan=result.plan||defaults(false);
   ({tag,posts,name:user,defaultType='custom'}=result);month=target;
   const start=new Date(month+'-01T12:00:00');
   start.setDate(1-(start.getDay()+6)%7);
   let cells=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(s=>'<strong>'+s+'</strong>').join('');
   for(let i=0;i<35||i%7!==0||start.getMonth()+1===Number(month.slice(-2));i++){
     const day=dateKey(start),post=posts.find(p=>p.day===day);
+    const rule=!plan.paused&&Date.parse(day+'T'+String(plan.hour).padStart(2,'0')+':00:00+05:30')>Date.now()&&plan.days[start.getDay()];
     cells+=day.startsWith(month)?'<button data-day="'+day+'" aria-label="'+esc(pretty(day)+' '+(post?.body||'New draft'))+'" class="'+(day===today?'today':'')+'"><b>'+start.getDate()+'</b>'+
-      (post?'<span class="'+post.status+'">'+esc(post.body)+'</span>':'')+'</button>':'<i></i>';
+      (post?'<span class="'+post.status+'">'+esc(post.body)+'</span>':rule?'<span>Planned · '+typeName(rule.topic)+'</span>':'')+'</button>':'<i></i>';
     start.setDate(start.getDate()+1);
   }
   const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+typeName(p.topic)+' · '+status[p.status]+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
   shell('<section class="wrap"><div class="bar"><div><h1>My calendar<span>.</span></h1><p>Dates are for planning. You choose when to publish.</p></div>'+
-    btn('create','New post',Plus,'primary')+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
+    '<div class="plan-actions">'+btn('planner',plan.paused?'Scheduler · Off':'Scheduler',CalendarDays)+btn('create','New post',Plus,'primary')+'</div>'+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
     btn('today','Today')+'<button id="prev" aria-label="Previous month">'+icon(ChevronLeft)+'</button><button id="next" aria-label="Next month">'+icon(ChevronRight)+'</button></nav></div>'+
     '<div class="grid">'+cells+'</div></section><section class="paper agenda"><h2>This month <small>'+posts.length+'</small></h2>'+
     (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Pick a day to start a draft.</p></div>')+'</section></div></section>',
     '<button id="account" aria-label="Account"><b class="avatar">'+initials()+'</b>'+esc(user)+'</button>');
   const move=delta=>{const d=new Date(month+'-01T12:00:00');d.setMonth(d.getMonth()+delta);return calendar(dateKey(d).slice(0,7))};
   listen('prev',()=>move(-1));listen('next',()=>move(1));listen('today',()=>calendar(today.slice(0,7)));
+  listen('planner',()=>openSchedule(plan,false,async next=>{
+    await call('schedule',{plan:next});
+    note(next.paused?'Scheduler paused':'Schedule saved');
+    calendar().catch(err=>note(err.message));
+  }));
   listen('create',()=>edit(month===today.slice(0,7)?today:month+'-01'));
   listen('account',account);
   for(const b of document.querySelectorAll('[data-day]'))b.onclick=()=>{if(!busy)edit(b.dataset.day)};

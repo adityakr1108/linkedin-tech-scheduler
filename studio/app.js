@@ -1,5 +1,7 @@
 import {typeName as name,typeOptions,typeHint} from './post-types.js';
 import {drawVisual,snapshot} from './visual.js';
+import {defaults,weekdays} from './plan.js';
+import {openSchedule} from './schedule-ui.js';
 import {Users} from 'lucide';
 import { formatPost, styles } from './post.js';
 import {Image as ImageIcon, CalendarDays, ChevronUp, ListOrdered, Hash, Undo2, Monitor, Smartphone, ThumbsUp, MessageSquare, Repeat2, Send, CheckCheck, Clock3, X, ChevronLeft, ChevronRight, Plus, ArrowRight, ArrowLeft, Sparkles, WandSparkles, FileText, LogOut, RefreshCw, Mail, LockKeyhole, Check, Globe2, Search, BookOpen, Newspaper, PenLine, ClipboardCheck, CalendarClock, ShieldCheck, Copy, Ellipsis, Menu, Archive, List, FlaskConical} from 'lucide';
@@ -21,9 +23,12 @@ const now=()=>Date.now()+skew;
 const dayMs=86400000, iso=n=>new Date(n).toISOString().slice(0,10);
 const at=day=>Date.parse(day+'T09:00:00+05:30');
 const dateString=(day,fmt={weekday:'short',day:'numeric',month:'short'})=>new Date(at(day)).toLocaleDateString('en-GB',{...fmt,timeZone:'Asia/Kolkata'});
-const topic=day=>({1:'knowledge',4:'news'})[new Date(at(day)).getUTCDay()];
+let plan=defaults(true);
+const topic=day=>plan.paused?undefined:plan.days[new Date(at(day)).getUTCDay()]?.topic;
+const scheduleLabel=()=>plan.paused?'Scheduler paused · Automatic drafts and publishing are off.':
+  'Drafts at 8 AM IST · '+[1,2,3,4,5,6,0].filter(i=>plan.days[i]).map(i=>weekdays[i].slice(0,3)).join(', ')+' · Approved posts at 9 AM';
 
-const short=t=>t==='knowledge'?'Lesson':'News';
+const short=t=>t==='news'?'News':name(t);
 const isOpen=p=>p.deadline>now()&&['approved','pending'].includes(p.state);
 const byDate=d=>posts.find(p=>!p.test&&p.day===d);
 const currentMonth=()=>today.slice(0,7)+'-01';
@@ -43,7 +48,7 @@ async function api(action,data){
   const res=await fetch('/api/'+action,data?{method:'POST',body:JSON.stringify(data),headers:{'Content-Type':'application/json'}}:{cache:'no-store'});
   const response=await res.json();
   if(!res.ok){
-    if(res.status===401&&action!=='verify'){session=false;posts=[];editingPost=null;panel.close();panel.replaceChildren();login()}
+    if(res.status===401&&action!=='verify'){session=false;plan=defaults(true);posts=[];editingPost=null;panel.close();document.querySelector('.planner')?.close();panel.replaceChildren();login()}
     throw new Error(response.error||'Request failed');
   }
   return response;
@@ -93,7 +98,7 @@ async function load(){
   checking=true;
   try{
     const result=await api('list');
-    posts=result.posts;skew=result.now-Date.now();today=iso(now()+19800000);
+    plan=result.plan||defaults(true);posts=result.posts;skew=result.now-Date.now();today=iso(now()+19800000);
     if(!session){month=currentMonth();route='calendar'}
     session=true;render()
   }finally{checking=false}
@@ -105,12 +110,12 @@ function nav(k){
 }
 function render(){
   const calendar=route==='calendar';
-  app.innerHTML='<div class="shell"><aside class="sidebar"><div class="sidebarLinks">'+logo+'<div class="channel">'+li+'<span>LinkedIn<small>Personal profile</small></span></div><h4>Workspace</h4><nav aria-label="Workspace">'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav><h4>Tools</h4><nav aria-label="Tools">'+button('generate','AI writer',Sparkles,'navitem')+nav('tests')+'</nav>'+
+  app.innerHTML='<div class="shell"><aside class="sidebar"><div class="sidebarLinks">'+logo+'<div class="channel">'+li+'<span>LinkedIn<small>Personal profile</small></span></div><h4>Workspace</h4><nav aria-label="Workspace">'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav><h4>Tools</h4><nav aria-label="Tools">'+button('generate','AI writer',Sparkles,'navitem') +nav('tests')+button('planner',plan.paused?'Scheduler · Paused':'Scheduler',CalendarClock,'navitem')+'</nav>'+
     '<h4 id="adminLabel">Administration</h4><nav aria-labelledby="adminLabel">'+
     '<a class="navitem" href="/beta/members">'+icon(Users,17)+'Members</a></nav></div>'+
     '<div class="profile">'+avatar+'<span>Aditya Kumar<small>Owner</small></span>'+square('logout','Sign out',LogOut)+'</div></aside>'+
     '<button aria-label="Close navigation" class="shade" data-do="menu"></button><main class="main"><div class="crumb"><div class="mobileMenu">'+square('menu','Open navigation',Menu)+'</div><span>Studio</span>'+icon(ChevronRight,14)+'<strong>'+views[route][0]+'</strong><div class="tools">'+icon(Clock3,15)+' <span>India Standard Time</span> IST '+square('refresh','Refresh posts',RefreshCw)+'</div></div>'+
-    '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?'Monday & Thursday at 9 AM IST · Pick any open date for an extra post.':({queue:'Review drafts before the 9:00 AM publishing window.',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Practice reviews expire after one hour and can never publish.'}[route]))+'</p></div>'+
+    '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?scheduleLabel():({queue:'Review drafts before the 9:00 AM publishing window.',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Practice reviews expire after one hour and can never publish.'}[route]))+'</p></div>'+
     '<div class="actions">'+button('generate','Generate with AI',Sparkles,'secondary')+button('new','New post',Plus,'primary')+'</div></header>'+
     (calendar?calendarView():postList())+'</section></main></div>';
   if(!calendar){$('search').oninput=filter;filter()}
@@ -124,20 +129,20 @@ function calendarView(){
     const day=iso(start+i*dayMs), p=byDate(day), kind=topic(day), future=at(day)>now();
     const free=future&&!p&&slot(day);
     const cls='cell '+(day===today?'today ':'')+(day.slice(0,7)!==month.slice(0,7)?'other ':'')+(p||free?'enabled':'');
-    const tag=p||(free&&kind)?'<span class="event '+(p?'real '+state(p).toLowerCase():kind)+'">'+(p?icon(state(p)==='Pending'?Clock3:state(p)==='Rejected'?X:Check,13):'<i></i>')+'<span>'+(p?state(p):short(kind))+'</span></span>':'';
+    const tag=p||(free&&kind)?'<span class="event '+(p?'real '+state(p).toLowerCase():kind==='news'?'news':'knowledge')+'">'+(p?icon(state(p)==='Pending'?Clock3:state(p)==='Rejected'?X:Check,13):'<i></i>')+'<span>'+(p?state(p):short(kind))+'</span></span>':'';
     cells+='<button type="button" class="'+cls+'" '+(p||free?'data-do="'+(p?'post:'+p.id:'new:'+day)+'"':'disabled')+' title="'+dateString(day)+(p?' · '+state(p):free?' · Create '+(kind?name(kind):'custom post'):'')+'"><span class="number">'+Number(day.slice(-2))+'</span>'+tag+'</button>';
   }
   const upcoming=slotDates(20).filter(day=>byDate(day)?.state!=='rejected').slice(0,4);
   const pending=posts.filter(p=>!p.test&&state(p)==='Pending').sort((a,b)=>a.deadline-b.deadline);
   return '<div class="calendar-layout"><section class="card month"><div class="monthbar"><h2>'+dateString(month,{month:'long',year:'numeric'})+'</h2><div class="actions">'+button('today','Today',null,'secondary compact')+square('prev','Previous month',ChevronLeft)+square('next','Next month',ChevronRight)+'</div></div>'+
     '<div class="week">'+['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(s=>'<span>'+s+'</span>').join('')+'</div><div class="grid">'+cells+'</div>'+
-    '<footer><span class="key knowledge"><i></i>Lesson</span><span class="key news"><i></i>Tech news</span><span class="key approved"><i></i>Approved</span></footer></section>'+
-    '<aside class="rail"><section class="card upcoming"><h2>Up next</h2>'+upcoming.map(day=>{
+    '<footer><span class="key knowledge"><i></i>Planned</span><span class="key news"><i></i>Tech news</span><span class="key approved"><i></i>Approved</span></footer></section>'+
+    '<aside class="rail"><section class="card upcoming"><h2>Up next</h2>'+(plan.paused?'<p>On hold until you resume the scheduler.</p>':'')+upcoming.map(day=>{
       const p=byDate(day), t=p?.topic||topic(day);
       return '<button class="uprow" data-do="'+(p?'post:'+p.id:'new:'+day)+'"><span class="datebox">'+dateString(day,{month:'short'})+'<b>'+Number(day.slice(-2))+'</b></span><span class="upinfo">'+topicTag(t)+'<small>'+dateString(day,{weekday:'short'})+' · 9:00 AM</small>'+(p?chip(p):'')+'</span>'+icon(ChevronRight,16)+'</button>';
     }).join('')+'</section><section class="card reviewbox"><h2>Review queue <span>'+pending.length+'</span></h2>'+
     (pending.length?'<p>'+esc(pending[0].body.slice(0,100))+'…</p>'+button('view:queue','Review drafts',ArrowRight,'secondary compact'):
-      '<p>No posts waiting for approval. New drafts arrive at 8:00 AM on publishing days.</p>')+'</section></aside></div>';
+      '<p>No posts waiting for approval.</p>')+'</section></aside></div>';
 }
 function slot(day){return at(day)<=now()+366*dayMs}
 function postList(){
@@ -396,9 +401,16 @@ document.addEventListener('click',async e=>{
   const [action,arg]=target.dataset.do.split(':');
   const p=editingPost;
   try{
+    if(action==='planner'){
+      document.querySelector('.shell').classList.remove('showmenu');
+      openSchedule(plan,true,async next=>{
+        plan=(await api('schedule',{plan:next})).plan;
+        render();notify(plan.paused?'Scheduler paused':'Schedule saved');
+      });
+    }
     if(action==='back')login();
     if(action==='menu')document.querySelector('.shell').classList.toggle('showmenu');
-    if(action==='logout'){await api('logout',{});posts=[];editingPost=null;panel.replaceChildren();login()}
+    if(action==='logout'){await api('logout',{});plan=defaults(true);posts=[];editingPost=null;panel.replaceChildren();login()}
     if(action==='refresh'){await load();notify('Posts refreshed')}
     if(action==='view'){route=arg;render()}
     if(action==='prev'||action==='next'||action==='today'){
@@ -427,7 +439,7 @@ document.addEventListener('click',async e=>{
     if(action==='copy'){await navigator.clipboard.writeText(p.body);$('feedback').textContent='Copied'}
   }catch(err){notify(err.message)}
 });
-const refresh=()=>{if(session&&!panel.open&&!document.hidden&&!$('search')?.value)load().catch(e=>{if(session)notify(e.message)})};
+const refresh=()=>{if(session&&!document.querySelector('dialog[open]')&&!document.hidden&&!$('search')?.value)load().catch(e=>{if(session)notify(e.message)})};
 document.addEventListener('visibilitychange',refresh);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 setInterval(refresh,60000);
