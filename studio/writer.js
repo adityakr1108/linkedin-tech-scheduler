@@ -14,7 +14,9 @@ export async function complete(env,prompt,material){
       {role:'user',content:JSON.stringify(material)}
     ],max_tokens:1450,reasoning_effort:'low'};
   try{
-    return extract(await env.AI.run(MODEL,request));
+    const result=extract(await env.AI.run(MODEL,request));
+    console.info('studio_ai_provider','cloudflare');
+    return result;
   }catch{
     if(!env.GROQ_API_KEY?.trim())throw Error('AI provider unavailable');
   }
