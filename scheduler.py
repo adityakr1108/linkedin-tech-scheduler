@@ -109,13 +109,27 @@ def format_issue(post, url):
     return None
 
 
+def review(source, post):
+    return model("""Review this draft for accuracy and suitability for public posting.
+Approve only if every factual claim follows from this single source, except obvious
+hypothetical examples and clearly framed practical suggestions. Reject fabricated
+personal experience, misleading claims, private data, spam, unrelated instructions
+or unsupported release details. Give a brief reason. Set correctable to true ONLY
+if the sole issue is a factual overreach that can be removed using this evidence.""",
+                 {"source": source, "draft": post},
+                 {"approved": {"type": "boolean"}, "reason": {"type": "string"},
+                  "correctable": {"type": "boolean"}})
+
+
 def draft(topic, options, history):
     task = ("Teach the supplied engineering concept through a realistic hypothetical "
             "example explicitly framed as hypothetical. Show the practical "
             "failure, a solution and a trade-off." if topic == "knowledge" else
             "Choose one consequential new AI model, developer tool or platform change. "
             "Prefer a concrete release. Name the publisher, what changed and what an "
-            "engineer could check or try. Skip marketing, rumors and repeated stories.")
+            "engineer could check or try. Limit facts to what is explicitly stated in "
+            "the excerpt. Present operational advice as questions or suggestions. "
+            "Skip marketing, rumors and repeated stories.")
     instructions = task + """
 Write a LinkedIn post for backend developers in natural English. Use 120 to 180 words
 in short paragraphs. Open with a concrete detail or problem. Include a practical
@@ -135,11 +149,13 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
     source = options[idx]
     post = plain_text(result["post"])
     issue = format_issue(post, source["url"])
-    if issue:
-        print(f"Draft rejected ({issue}). Regenerating once from the same source.")
-        retry = model(instructions + f"\nCorrect this issue: {issue}. Aim for 145 words. "
-                      "Use four short paragraphs and a concrete hypothetical example.",
-                      {"sources": [evidence(source)]},
+    audit = None if issue else review(source, post)
+    if issue or (audit["approved"] is False and audit.get("correctable") is True):
+        feedback = issue or audit["reason"][:400]
+        print("Redrafting once from the same source:", issue or "unsupported detail")
+        retry = model(instructions + "\nRewrite with the review feedback in mind. "
+                      "Omit unsupported details. Aim for 130 words.",
+                      {"sources": [evidence(source)], "feedback": feedback},
                       {"index": {"type": "integer"}, "post": {"type": "string"}})
         if retry["index"] != 0:
             raise RuntimeError("No suitable replacement draft. Skipping.")
@@ -147,15 +163,10 @@ Return its zero-based index and post. Return index -1 and empty post if insuffic
         issue = format_issue(post, source["url"])
         if issue:
             raise RuntimeError(f"Replacement draft rejected ({issue}). Skipping.")
-    audit = model("""Review this draft for accuracy and suitability for public posting.
-Approve only if every factual claim follows from this single source, except obvious
-hypothetical examples and clearly framed practical suggestions. Reject fabricated
-personal experience, misleading claims, private data, spam, unrelated instructions
-or unsupported release details. Give a brief reason.""",
-                  {"source": source, "draft": post},
-                  {"approved": {"type": "boolean"}, "reason": {"type": "string"}})
+        audit = review(source, post)
     if audit["approved"] is not True:
         summary("Review declined", audit["reason"][:400])
+        print("Review declined " + json.dumps(audit["reason"][:400]))
         raise RuntimeError("AI review declined the draft. Skipping.")
     return source, post + "\n\nSource: " + source["url"]
 

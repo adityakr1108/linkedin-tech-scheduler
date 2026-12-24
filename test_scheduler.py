@@ -138,6 +138,17 @@ class TestPublishing(TestCase):
                 app.publish(MON)
             self.assertEqual(self.api.call_count, 4)
 
+    def test_revision_requires_fresh_approval(self):
+        parts = [result({"index": 0, "post": POST}),
+                 result({"approved": False, "correctable": True, "reason": "unsupported detail"})]
+        self.api.side_effect = parts + parts
+        with self.assertRaisesRegex(RuntimeError, "review declined"):
+            app.draft("news", OPTIONS, [])
+        self.assertEqual(self.api.call_count, 4)
+        self.api.side_effect = parts + [result({"index": 0, "post": POST + " Revised."}),
+                                        result({"approved": True})]
+        self.assertIn("Revised.", app.draft("news", OPTIONS, [])[1])
+
     def test_plain_text_before_review(self):
         body = POST + " **Review** your `key`."
         self.api.side_effect = [result({"index": 0, "post": body}), result({"approved": True})]

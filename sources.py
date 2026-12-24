@@ -41,7 +41,7 @@ def parse_feed(data, host, now):
         except (ValueError, TypeError, OverflowError):
             continue
         title = clean(field("title"))[:175]
-        body = clean(field("description") or field("summary") or field("content"))[:650]
+        body = clean(field("description") or field("summary") or field("content"))[:1500]
         if title and len(body) >= 55:
             items.append(dict(title=title, url=url, evidence=body,
                               published=published.astimezone(now.tzinfo).isoformat()))
@@ -78,4 +78,7 @@ def candidates(topic, now, history):
     options = [feed[rank] for rank in range(3) for feed in feeds if len(feed) > rank]
     if not options:
         raise RuntimeError("No eligible news from the last seven days. No post sent.")
-    return options[:8]
+    # A one-sentence teaser is rarely enough to support an engineering post.
+    # Keep the model input small enough for two passes on the free tier.
+    detailed = [item for item in options if len(item["evidence"]) >= 400]
+    return (detailed or options)[:4]
