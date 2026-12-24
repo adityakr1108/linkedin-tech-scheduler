@@ -24,7 +24,7 @@ async function generate(env,row,day,rule,getNews){
   const active=" FROM beta_schedules s JOIN beta_members m USING(member) WHERE s.member=? AND revision=? AND revoked_at IS NULL AND json_extract(plan,'$.paused')=0";
   if(!await db.prepare('SELECT 1'+active+' AND NOT EXISTS(SELECT 1 FROM beta_posts WHERE member=? AND day=?)')
     .bind(member,revision,member,day).first())return 'Skipped';
-  const result=await complete(env.AI,instructions(plan.style,rule.topic)+' Choose a distinct new angle from the supplied facts. Avoid repeating prior topics. Return SKIP if unsupported.',
+  const result=await complete(env,instructions(plan.style,rule.topic)+' Choose a distinct new angle from the supplied facts. Avoid repeating prior topics. Return SKIP if unsupported.',
     {notes:source.notes,perspective:plan.perspective,prior:prior.slice(0,15)});
   const body=formatPost(result)+(source.url?'\n\nSource: '+source.url:'');
   if(!result||result==='SKIP'||/https?:\/\/|www\./i.test(result)||body.length>2900||prior.includes(body.split('\n')[0].slice(0,95)))return 'No suitable draft';

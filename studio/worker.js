@@ -43,12 +43,12 @@ async function generate(env,data){
   const prompt=instructions(data.style||'auto',data.topic)+
     ' Preserve any conditions and uncertainty. Never turn a possibility into a guarantee. Explain each term as you introduce it. Do not add a trade-off unless the notes support it. Do not output links. The source will be attached separately. Avoid previous topics, including reworded examples. If needed pick another supported angle or return SKIP.';
   const withoutLinks=s=>s.replace(/https?:\/\/\S+/gi,'').trim();
-  const result=await complete(env.AI,prompt,{notes:withoutLinks(notes),evidence:withoutLinks(reference.evidence),perspective:data.perspective,prior});
+  const result=await complete(env,prompt,{notes:withoutLinks(notes),evidence:withoutLinks(reference.evidence),perspective:data.perspective,prior});
   const clean=url?result.replaceAll(url,'').replace(/^\s*Source:\s*$/gim,''):result;
   const body=formatPost(clean);
   if(!valid(body)||body==='SKIP'||/https?:\/\/|www\./i.test(body))
     return error('Add more evidence or a different topic and try again.',422);
-  const verdict=await complete(env.AI,'Reply with PASS only if the draft matches the evidence, explains its technical terms simply and covers a different concept from the supplied previous topics. Reject any invented claims or guarantees, including claims that a signal always stops downstream work. Allow clear hypothetical examples and suggestions. Otherwise reply FAIL.',{reference,body,prior});
+  const verdict=await complete(env,'Reply with PASS only if the draft matches the evidence, explains its technical terms simply and covers a different concept from the supplied previous topics. Reject any invented claims or guarantees, including claims that a signal always stops downstream work. Allow clear hypothetical examples and suggestions. Otherwise reply FAIL.',{reference,body,prior});
   if(verdict!=='PASS')return error('The topic repeats earlier material or needs stronger evidence. Add a fresh example and source notes.',422);
   const text=body+(url?'\n\nSource: '+url:'');
   if(!valid(text))return error('The draft is too long. Try shorter notes.',422);

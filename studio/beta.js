@@ -212,7 +212,7 @@ async function memberAction(env,s,action,data){
       if(!source)return error('No fresh matching announcement was found in the GitHub or Cloudflare feeds. Try a broader topic or provide source notes.',422);
       notes=source.notes;url=source.url;
     }
-    const text=await complete(env.AI,instructions(data.style||'auto',data.topic),{notes,perspective:data.perspective});
+    const text=await complete(env,instructions(data.style||'auto',data.topic),{notes,perspective:data.perspective});
     if(text==='SKIP'||/https?:\/\/|www\./i.test(text))return error('Add more facts or an example and try again.',422);
     const body=formatPost(text)+(url?'\n\nSource: '+url:'');
     if(body.length>2900)return error('Shorten the notes and try again.');
