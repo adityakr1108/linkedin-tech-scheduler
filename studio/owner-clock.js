@@ -1,6 +1,7 @@
 import {publishDue} from './owner-publishing.js';
 import {defaults,draftMinutes,publishAt} from './plan.js';
 import {readPlan} from './schedule-store.js';
+import {nextMemberPublication,publishMemberDue} from './member-publishing.js';
 
 const minute=60000, lead=30*minute, window=10*minute, ist=330*minute;
 const dayAt=t=>new Date(t+ist).toISOString().slice(0,10);
@@ -52,19 +53,24 @@ export class OwnerPublishingClock {
   constructor(ctx,env){this.ctx=ctx;this.env=env}
   async refresh(){
     const env=this.env,now=Date.now(),member=env.STUDIO_MEMBER?.trim();
+    const memberAt=await nextMemberPublication(env.DB);
     if(!member||!env.STUDIO_OWNER||!env.MAIL){
-      await this.ctx.storage.deleteAlarm();return;
+      if(memberAt===null)await this.ctx.storage.deleteAlarm();
+      else await this.ctx.storage.setAlarm(Math.max(now+1000,memberAt));
+      return;
     }
     const plan=await readPlan(env.DB,member,true);
     const {results}=await env.DB.prepare("SELECT state,deadline,json_extract(source,'$.remindedDeadline')=deadline AS reminded FROM reviews WHERE member=? AND test=0 AND state IN ('pending','approved') AND deadline>? AND deadline<?")
       .bind(member,now-window,now+3*86400000).all();
-    const next=nextWake(now,results,plan);
+    const ownerAt=nextWake(now,results,plan);
+    const next=memberAt===null?ownerAt:Math.min(ownerAt??Infinity,Math.max(now+1000,memberAt));
     if(next===null)await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
   }
   async fetch(){await this.refresh();return new Response('OK')}
   async alarm(){
     const now=Date.now();
+    await publishMemberDue(this.env,now);
     await remindUnapproved(this.env,now);
     if(this.env.OWNER_PUBLISHING_ENABLED==='true')await publishDue(this.env,now);
     await this.refresh();

@@ -4,12 +4,13 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from '../worker.js';
 import {defaults} from '../plan.js';
+import {publishMemberDue} from '../member-publishing.js';
 
 const origin='https://studio.adityakr1108.tech',month='2027-01',day=month+'-11';
 function setup(t){
   const sql=new DatabaseSync(':memory:');
   t.after(()=>sql.close());
-  for(const file of ['schema.sql','beta.sql','schedules.sql'])sql.exec(readFileSync(file,'utf8'));
+  for(const file of ['schema.sql','beta.sql','schedules.sql','member-publishing.sql'])sql.exec(readFileSync(file,'utf8'));
   function prepare(q){
     const stmt=sql.prepare(q);
     function bind(...args){
@@ -77,6 +78,21 @@ function setup(t){
   return {sql,env,sends,uploads,call,login,begin,invite,issue,fail:()=>{fail=true}};
 }
 
+test('members can explicitly schedule a reviewed post and it publishes once at its time',async t=>{
+  const x=setup(t),member=await x.login('alice');
+  const at=Math.floor((Date.now()+3600000)/60000)*60000;
+  const day=new Date(at+19800000).toISOString().slice(0,10);
+  const saved=(await member.act('save',{day,body:'A custom post',mode:'none',topic:'custom'})).data.row;
+  const args={id:saved.id,version:saved.version,at,visual:'none',confirm:true};
+  assert.equal((await member.act('schedule-post',{...args,confirm:false})).status,400);
+  assert.equal((await member.act('schedule-post',args)).status,200);
+  const cal=await member.act('calendar',{month:day.slice(0,7)});
+  assert.equal(cal.data.posts[0].scheduled_at,at);
+  await publishMemberDue(x.env,at-1);assert.equal(x.sends.length,0);
+  await publishMemberDue(x.env,at);await publishMemberDue(x.env,at);
+  assert.equal(x.sends.length,1);
+  assert.equal(x.sends[0].body.specificContent['com.linkedin.ugc.ShareContent'].shareCommentary.text,'A custom post');
+});
 test('verified email codes create isolated sessions without LinkedIn sign-in',async t=>{
   const x=setup(t),mail=[];
   x.env.MAIL={send:async message=>mail.push(message)};

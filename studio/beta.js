@@ -1,5 +1,6 @@
 import {owner,allow,random,error,json} from './auth.js';
 import {publish} from './beta-publish.js';
+import {validVisual} from './visual.js';
 import {complete} from './writer.js';
 import {instructions,formatPost,styles} from './post.js';
 import {validType} from './post-types.js';
@@ -44,6 +45,14 @@ async function rememberConnection(env,s){
   const sealed=await seal(env,'connection-v1',s.member,s.expires,{token:s.token,name:s.name});
   await env.DB.prepare('INSERT INTO beta_connections(member,sealed,expires) SELECT member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL ON CONFLICT(member) DO NOTHING')
     .bind(sealed,s.expires,s.member).run();
+}
+export async function savedMemberConnection(env,member){
+  const row=await env.DB.prepare('SELECT c.sealed,c.expires FROM beta_connections c JOIN beta_members m USING(member) WHERE c.member=? AND c.expires>? AND m.revoked_at IS NULL')
+    .bind(member,Date.now()).first();
+  if(!row)return null;
+  const [iv,cipher]=row.sealed.split('.');
+  const plain=await crypto.subtle.decrypt(context('connection-v1',member,row.expires,bytes(iv)),await key(env),bytes(cipher));
+  return JSON.parse(new TextDecoder().decode(plain)).token||null;
 }
 async function emailSession(env,member){
   const db=env.DB,now=Date.now();
@@ -165,7 +174,8 @@ async function memberAction(env,s,action,data){
   const db=env.DB;
   if(action==='calendar'){
     if(!/^\d{4}-\d\d$/.test(data.month)||!valid(data.month+'-01'))return error('Choose a valid month.');
-    const {results}=await db.prepare('SELECT '+fields+' FROM beta_posts WHERE member=? AND day BETWEEN ? AND ? ORDER BY day')
+    const publicationFields=', (SELECT publish_at FROM beta_publications WHERE post=beta_posts.id AND version=beta_posts.version) AS scheduled_at, (SELECT failure FROM beta_publications WHERE post=beta_posts.id AND version=beta_posts.version) AS schedule_error';
+    const {results}=await db.prepare('SELECT '+fields+publicationFields+' FROM beta_posts WHERE member=? AND day BETWEEN ? AND ? ORDER BY day')
       .bind(s.member,data.month+'-01',data.month+'-31').all();
     const recent=await db.prepare('SELECT topic FROM beta_posts WHERE member=? ORDER BY modified DESC,rowid DESC LIMIT 1').bind(s.member).first();
     const emailReady=!!await db.prepare('SELECT 1 FROM beta_emails WHERE member=?').bind(s.member).first();
@@ -174,8 +184,8 @@ async function memberAction(env,s,action,data){
   if(data.tag!==s.tag)return error('Your account changed. Refresh before continuing.',403);
   if(action==='posts'){
     const filters={
-      queue:"status='draft'",
-      scheduled:"status='draft' AND day>=?",
+      queue:"status='draft' AND NOT EXISTS(SELECT 1 FROM beta_publications WHERE post=beta_posts.id AND failure IS NULL)",
+      scheduled:"status='draft' AND day>=? AND EXISTS(SELECT 1 FROM beta_publications WHERE post=beta_posts.id AND failure IS NULL)",
       published:"status='published'",
       all:'1=1'
     };
@@ -184,7 +194,7 @@ async function memberAction(env,s,action,data){
     // India calendar dates match the member scheduler.
     const today=new Date(Date.now()+19800000).toISOString().slice(0,10);
     const args=[s.member,...(data.view==='scheduled'?[today]:[]),51,data.page*50];
-    const {results}=await db.prepare('SELECT '+fields+' FROM beta_posts WHERE member=? AND '+filter+' ORDER BY day DESC LIMIT ? OFFSET ?')
+    const {results}=await db.prepare('SELECT '+fields+', (SELECT publish_at FROM beta_publications WHERE post=beta_posts.id AND version=beta_posts.version) AS scheduled_at, (SELECT failure FROM beta_publications WHERE post=beta_posts.id AND version=beta_posts.version) AS schedule_error FROM beta_posts WHERE member=? AND '+filter+' ORDER BY day DESC LIMIT ? OFFSET ?')
       .bind(...args).all();
     return json({posts:results.slice(0,50),more:results.length>50});
   }
@@ -232,6 +242,19 @@ async function memberAction(env,s,action,data){
     return row?json({row}):error('Date already taken or draft changed. Reload your calendar.',409);
   }
   if(typeof data.id!=='string'||!Number.isInteger(data.version))return error('Choose a saved draft.');
+  if(action==='unschedule'){
+    const row=await db.prepare('DELETE FROM beta_publications WHERE post=? AND member=? AND version=? RETURNING post')
+      .bind(data.id,s.member,data.version).first();
+    return row?json({ok:true}):changed();
+  }
+  if(action==='schedule-post'){
+    if(data.confirm!==true||!validVisual(data.visual)||!Number.isSafeInteger(data.at)||
+       data.at<=Date.now()||data.at>Date.now()+366*86400000)return error('Choose a future time and confirm the preview.');
+    if(!await savedMemberConnection(env,s.member))return error('Reconnect LinkedIn in Account before scheduling.',403);
+    const row=await db.prepare("INSERT INTO beta_publications(post,member,version,publish_at,visual) SELECT id,member,version,?,? FROM beta_posts WHERE id=? AND member=? AND version=? AND status='draft' AND (mode='none')=? AND day=? ON CONFLICT(post) DO UPDATE SET version=excluded.version,publish_at=excluded.publish_at,visual=excluded.visual RETURNING post")
+      .bind(data.at,data.visual,data.id,s.member,data.version,Number(data.visual==='none'),new Date(data.at+19800000).toISOString().slice(0,10)).first();
+    return row?json({ok:true}):changed();
+  }
   if(action==='remove'){
     const row=await db.prepare("DELETE FROM beta_posts WHERE id=? AND member=(SELECT member FROM beta_sessions WHERE id=?) AND version=? AND status='draft' RETURNING id")
       .bind(data.id,s.id,data.version).first();
@@ -321,7 +344,7 @@ export async function beta(req,env,url){
     return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · Private beta</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><link rel="stylesheet" href="/schedule.css"><script type="module" src="'+entry+'"></script></head><body><main id="app">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
   }
   if(req.method!=='POST'||req.headers.get('Origin')!==url.origin||req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
-  const action=path.slice(6),size=action==='publish'?750000:24000;
+  const action=path.slice(6),size=['publish','schedule-post'].includes(action)?750000:24000;
   if(Number(req.headers.get('Content-Length'))>size)return error('Request too large.',413);
   const data=await req.json().catch(()=>null);
   if(!data||typeof data!=='object'||Array.isArray(data))return error('Invalid request.');

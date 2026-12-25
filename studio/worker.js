@@ -123,7 +123,13 @@ export async function content(env,action,data){
 async function handle(req,env){
   const url=new URL(req.url);
   if(url.origin!==ORIGIN)return error('Unknown host',404);
-  if(url.pathname==='/beta'||url.pathname.startsWith('/beta/'))return beta(req,env,url);
+  if(url.pathname==='/beta'||url.pathname.startsWith('/beta/')){
+    const result=await beta(req,env,url);
+    if(result.ok&&['/beta/schedule-post','/beta/unschedule','/beta/save','/beta/remove'].includes(url.pathname)){
+      try{await refreshOwnerClock(env)}catch{console.error('studio_member_clock_refresh_failed')}
+    }
+    return result;
+  }
   if(!url.pathname.startsWith('/api/'))return env.ASSETS.fetch(req);
   const action=url.pathname.slice(5);
   if(req.method==='GET'&&action==='list'){

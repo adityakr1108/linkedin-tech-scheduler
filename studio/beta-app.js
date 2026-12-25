@@ -92,12 +92,12 @@ function memberFrame(content,view){
 async function startMemberWriter(){
   await startMemberPost(today.slice(0,7),true);
 }
-async function startMemberPost(startMonth,writer=false){
+async function startMemberPost(startMonth,writer=false,custom=false){
   let target=startMonth;
   for(let i=0;i<12;i++,target=nextMonth(target)){
     const {posts:existing}=await call('calendar',{month:target});
     const day=firstAvailableDay(target,today,existing);
-    if(day){edit(day,writer,null);return}
+    if(day){edit(day,writer,null,custom);return}
   }
   note('Choose an available date on the calendar to write a draft.');
 }
@@ -115,7 +115,7 @@ function privacy(){
     '<h2>When you sign in</h2><p>LinkedIn provides your member ID, display name and posting authorization on each sign-in. Studio uses your ID to keep your workspace separate. Your session lasts up to 12 hours. Studio encrypts the LinkedIn publishing token until it expires or you disconnect your workspace. Signing out ends your session. Expired tokens and codes are cleared hourly.</p>'+
     '<h2>Member directory</h2><p>To manage beta access, the owner can see your LinkedIn display name, join date, last sign-in, last Studio activity, session status and number of confirmed posts. Your name is stored separately in encrypted form and refreshed at sign-in. The directory retains the latest activity time and does not show your post text or tokens. Delete your workspace to remove this information.</p>'+
     '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, a keyed hash of your verified sign-in email, consent date, calendar text, post types, image choices and publishing status until you delete your account or the owner removes your membership. The owner can revoke access and end all sessions while keeping your workspace for later restoration. AI writing sends your post type, source notes and optional perspective to Cloudflare Workers AI. If it is unavailable, Studio may send those details to Groq to complete the request. The scheduler may also send your preferences, notes and recent openings to these providers to prepare private drafts even when signed out. Pause in Scheduler to stop future runs.</p>'+
-    '<h2>When you publish</h2><p>Only your final Publish now action sends the selected text and optional graphic to LinkedIn for public sharing. Planning a date never publishes a post.</p>'+
+    '<h2>When you publish</h2><p>Review and explicitly choose Schedule post or Publish now to share the selected text and graphic. Scheduled posts use your connected LinkedIn account at the time you choose. Saving a draft alone never publishes it.</p>'+
     '<h2>Leave the beta</h2><p>Choose Account → Delete workspace to remove your Studio data and sessions. You can also revoke access in LinkedIn settings. Deleting Studio data leaves posts already on LinkedIn in place. For access or deletion requests, contact <a href="mailto:contact@adityakr1108.tech">contact@adityakr1108.tech</a>.</p></article>');
 }
 function authFrame(content){
@@ -189,6 +189,7 @@ function invitations(){
   listen('copy',async()=>{await navigator.clipboard.writeText($('url').value);note('Invitation copied')});
 }
 const status={draft:'Draft',published:'Published',unconfirmed:'Check LinkedIn',sending:'Sending'};
+const postStatus=p=>p.schedule_error?'Needs attention':p.scheduled_at?'Scheduled':status[p.status]||p.status;
 async function calendar(target=month){
   const result=await call('calendar',{month:target});
   sessionStorage.removeItem(inviteKey);
@@ -204,13 +205,13 @@ async function calendar(target=month){
     const day=dateKey(start),post=posts.find(p=>p.day===day);
     const rule=!plan.paused&&Date.parse(day+'T'+String(plan.hour).padStart(2,'0')+':00:00+05:30')>Date.now()&&plan.days[start.getDay()];
     cells+=day.startsWith(month)?'<button data-day="'+day+'" aria-label="'+esc(pretty(day)+' '+(post?.body||'New draft'))+'" class="'+(day===today?'today':'')+'"><b>'+start.getDate()+'</b>'+
-      (post?'<span class="'+post.status+'"><em>'+status[post.status]+'</em>'+esc(post.body.split('\n')[0])+'</span>':rule?'<span class="planned"><em>Planned</em>'+typeName(rule.topic)+'</span>':'')+'</button>':'<i></i>';
+      (post?'<span class="'+post.status+'"><em>'+postStatus(post)+'</em>'+esc(post.body.split('\n')[0])+'</span>':rule?'<span class="planned"><em>Planned</em>'+typeName(rule.topic)+'</span>':'')+'</button>':'<i></i>';
     start.setDate(start.getDate()+1);
   }
-  const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+typeName(p.topic)+' · '+status[p.status]+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
+  const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+typeName(p.topic)+' · '+postStatus(p)+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
   memberFrame('<section class="wrap member-calendar">'+(!emailReady?'<div class="member-email-prompt"><span>Set up email sign-in to return with a one-time code.</span>'+btn('setupEmail','Set up email',ArrowRight)+'</div>':'')+
     '<div class="bar"><div><div class="cal-eyebrow">'+icon(CalendarDays)+' MEMBER WORKSPACE</div><h1>My calendar<span>.</span></h1><p>Plan, review and publish your LinkedIn posts.</p></div>'+
-    '<div class="plan-actions">'+btn('planner',plan.paused?'Scheduler · Off':'Scheduler',CalendarDays)+btn('create','New post',Plus,'primary')+'</div>'+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
+    '<div class="plan-actions">'+btn('planner',plan.paused?'Scheduler · Off':'Scheduler',CalendarDays)+btn('custom','Custom post',PenLine)+btn('create','New post',Plus,'primary')+'</div>'+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
     btn('today','Today')+'<button id="prev" aria-label="Previous month">'+icon(ChevronLeft)+'</button><button id="next" aria-label="Next month">'+icon(ChevronRight)+'</button></nav></div>'+
     '<div class="grid">'+cells+'</div><div class="cal-legend"><span><i></i> Planned</span><span><i></i> Draft</span><span><i></i> Published</span></div></section><section class="paper agenda"><div class="agenda-head"><div class="cal-eyebrow">'+icon(Layers3)+' MONTHLY AGENDA</div><h2>This month <small>'+posts.length+'</small></h2></div>'+
     (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Choose a date on the calendar or create your first draft.</p></div>')+'</section></div></section>','calendar');
@@ -222,6 +223,7 @@ async function calendar(target=month){
     calendar().catch(err=>note(err.message));
   }));
   listen('create',()=>startMemberPost(month));
+  listen('custom',()=>startMemberPost(month,false,true));
   if($('setupEmail'))listen('setupEmail',()=>emailSetup());
   for(const b of document.querySelectorAll('[data-day]'))b.onclick=()=>{if(!busy)edit(b.dataset.day,false,posts.find(p=>p.day===b.dataset.day)||null)};
 }
@@ -233,12 +235,12 @@ async function showMemberView(view,page=0){
   if(request!==listRequest)return;
   posts=result.posts;listPage=page;
   const descriptions={
-    queue:'Your saved drafts, ready for review and a final publishing confirmation.',
-    scheduled:'Future planned drafts. Publishing requires your confirmation.',
+    queue:'Your saved drafts, ready for review and approval.',
+    scheduled:'Review upcoming drafts and posts approved for a publishing time.',
     published:'Posts confirmed on your LinkedIn profile.',
     all:'Your saved drafts and publishing history.'
   };
-  const rows=posts.map(p=>'<button type="button" class="member-post" data-id="'+esc(p.id)+'"><span><small>'+pretty(p.day)+' · '+typeName(p.topic)+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></span><em class="member-status '+p.status+'">'+(p.status==='draft'&&view==='scheduled'?'Planned':status[p.status]||p.status)+'</em>'+icon(ChevronRight)+'</button>').join('');
+  const rows=posts.map(p=>'<button type="button" class="member-post" data-id="'+esc(p.id)+'"><span><small>'+pretty(p.day)+' · '+typeName(p.topic)+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></span><em class="member-status '+p.status+'">'+postStatus(p)+'</em>'+icon(ChevronRight)+'</button>').join('');
   memberFrame('<section class="member-content"><div class="bar"><div><div class="cal-eyebrow">'+icon(memberViews[view][1])+' WORKSPACE</div><h1>'+memberViews[view][0]+'<span>.</span></h1><p>'+descriptions[view]+'</p></div>'+btn('create','New post',Plus,'primary')+'</div>'+
     '<section class="paper member-list"><div class="member-list-head"><h2>Posts</h2><small>'+posts.length+' on this page</small></div>'+
     (rows||'<div class="empty">'+icon(memberViews[view][1])+'<strong>No posts here yet</strong><p>Create a draft to get started.</p></div>')+'</section>'+
@@ -301,7 +303,8 @@ function emailSetup(){
     });
   });
 }
-function edit(day,writer=false,row=null){
+function edit(day,writer=false,row=null,custom=false){
+  if(row?.scheduled_at&&!row.schedule_error&&row.status==='draft'){reviewPost(row);return}
   if(row&&row.status!=='draft'){
     modal(status[row.status],'<p>'+pretty(day)+' · '+typeName(row.topic)+'</p><div class="copy">'+esc(row.body)+'</div>'+
       (row.status!=='published'?'<p>Check your LinkedIn profile before making another post.</p>':''));
@@ -311,10 +314,11 @@ function edit(day,writer=false,row=null){
     '<footer class="member-compose-footer">'+(row?btn('remove','Delete',Trash2,'danger'):'')+
     btn('save','Save draft',Check)+btn('review','Review post',ArrowRight,'primary')+'</footer>');
   panel.classList.add('member-composer');
+  if(row?.schedule_error)$('feedback').textContent=row.schedule_error;
   let visualPlan=readStory(row?.visual_plan);
   panel.querySelector('.member-compose-footer').prepend($('feedback'));
   $('mode').value=row?.mode||'auto';
-  $('kind').value=row?.topic||defaultType;
+  $('kind').value=row?.topic||(custom?'custom':defaultType);
   function draw(){
     const news=$('kind').value==='news';
     $('researchOption').hidden=!news;
@@ -350,11 +354,28 @@ function edit(day,writer=false,row=null){
   listen('save',()=>save(false));listen('review',()=>save(true));
 }
 function reviewPost(row){
-  modal('Review post','<p>You’re about to share publicly as <strong>'+esc(user)+'</strong>. Publishing sends it immediately, even if the planned date is later.</p>'+
-    '<section class="preview"><div class="copy">'+esc(row.body)+'</div><canvas id="final"></canvas></section><footer>'+btn('back','Edit draft')+btn('publish','Publish now',Send,'primary')+'</footer>');
+  const time=row.scheduled_at?new Date(row.scheduled_at+19800000).toISOString().slice(11,16):'09:00';
+  modal('Review post','<p>Review the public post for <strong>'+esc(user)+'</strong>. Choose when to share it.</p>'+
+    '<section class="preview"><div class="copy">'+esc(row.body)+'</div><canvas id="final"></canvas></section>'+
+    '<label>Publish time · '+pretty(row.day)+' · IST<input id="publishTime" type="time" value="'+time+'" required></label>'+
+    '<p>Scheduling approves this exact text and graphic for the selected time. The recurring scheduler prepares drafts for review.</p><footer>'+btn('back','Edit draft')+
+    (row.scheduled_at&&!row.schedule_error?btn('cancelScheduled','Cancel schedule'):'')+
+    btn('publish','Publish now',Send)+btn('schedulePost',row.scheduled_at?'Update schedule':'Schedule post',CalendarClock,'primary')+'</footer>');
   const image=$('final');
   if(row.mode==='none')image.hidden=true;else drawVisual(image,row.body,row.topic,row.mode,user,readStory(row.visual_plan));
-  listen('back',()=>edit(row.day,false,row));
+  listen('back',()=>edit(row.day,false,{...row,scheduled_at:null}));
+  if($('cancelScheduled'))listen('cancelScheduled',async()=>{
+    await call('unschedule',{id:row.id,version:row.version});
+    panel.close();await calendar();note('Schedule cancelled. Draft kept.');
+  });
+  listen('schedulePost',async()=>{
+    if(!$('publishTime').reportValidity())return;
+    const selectedTime=$('publishTime').value,at=Date.parse(row.day+'T'+selectedTime+':00+05:30');
+    if(!Number.isFinite(at)||at<=Date.now()){note('Choose a future time. Edit the draft to change its date.');return}
+    if(!confirm('Schedule this exact post for '+pretty(row.day)+' at '+selectedTime+' IST?'))return;
+    await call('schedule-post',{id:row.id,version:row.version,at,visual:snapshot(image,row.mode),confirm:true});
+    panel.close();await calendar(row.day.slice(0,7));note('Post scheduled for '+selectedTime+' IST');
+  });
   listen('publish',async()=>{
     const visual=snapshot(image,row.mode);
     let message='Published on LinkedIn';
