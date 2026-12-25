@@ -130,7 +130,7 @@ test('opt-in scheduler isolates members and skips paused, revoked, stale and dup
   let now=Date.parse(day+'T08:00:00+05:30');
   t.mock.method(Date,'now',()=>now);
   const a=await x.login('one'),b=await x.login('two','b'.repeat(64));
-  const schedule=()=>worker.scheduled({scheduledTime:now},x.env);
+  const schedule=()=>worker.scheduled({cron:'30 * * * *',scheduledTime:now},x.env);
   const calls=[];
   x.env.AI={run:async(model,input)=>{calls.push(input);return {response:'A fresh post on my project.'}}};
   const plan=defaults(false);
@@ -190,7 +190,7 @@ test('member schedules use the selected source, keep references and reject stale
     }
     return {response:'How retries work'};
   }};
-  await worker.scheduled({scheduledTime:now},x.env);
+  await worker.scheduled({cron:'30 * * * *',scheduledTime:now},x.env);
   assert.equal(calls,2);
   assert.match((await a.act('calendar',{month})).data.posts[0].body,/Source: https:\/\/aws\.amazon\.com/);
   assert.equal((await b.act('calendar',{month})).data.posts.length,0);
@@ -208,10 +208,10 @@ test('scheduler skips prewritten posts and stays paused across days',async t=>{
   assert.equal((await a.save('Already written')).status,200);
   let calls=0;
   x.env.AI={run:async()=>{calls++;return {response:'Unexpected'}}};
-  await worker.scheduled({scheduledTime:now},x.env);
+  await worker.scheduled({cron:'30 * * * *',scheduledTime:now},x.env);
   assert.equal((await a.act('schedule',{plan:{...active,paused:true}})).status,200);
   now+=86400000;
-  await worker.scheduled({scheduledTime:now},x.env);
+  await worker.scheduled({cron:'30 * * * *',scheduledTime:now},x.env);
   assert.equal(calls,0);
 });
 
@@ -249,7 +249,7 @@ test('two accounts can share a date but cannot read, change, delete or publish e
 test('only explicit Publish now can send the saved version using the logged-in member token once',async t=>{
   const x=setup(t),a=await x.login('one'),{row}=(await a.save('Reviewed')).data;
   const post={...row,body:'spoof',member:'other',visual:'none'};
-  await worker.scheduled({},x.env);
+  await worker.scheduled({cron:'30 * * * *'},x.env);
   assert.equal((await a.act('publish',post)).status,400);
   assert.equal((await a.act('publish',{...post,confirm:true,version:0})).status,409);
   assert.equal(x.sends.length,0);
@@ -361,7 +361,7 @@ test('expired session cleanup never publishes',async t=>{
   await a.save('Keep this');
   x.sql.exec('UPDATE beta_sessions SET expires=1');
   assert.equal((await a.act('calendar',{month})).status,401);
-  await worker.scheduled({},x.env);
+  await worker.scheduled({cron:'30 * * * *'},x.env);
   assert.equal(x.sql.prepare('SELECT count(*) AS n FROM beta_sessions').get().n,0);
   assert.equal(x.sql.prepare('SELECT count(*) AS n FROM beta_posts').get().n,1);
   assert.equal(x.sends.length,0);

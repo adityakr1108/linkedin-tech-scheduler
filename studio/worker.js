@@ -3,6 +3,7 @@ import {beta,cleanBeta} from './beta.js';
 import {readPlan,savePlan} from './schedule-store.js';
 import {defaults,publishAt,draftMinutes} from './plan.js';
 import {draftMembers} from './member-scheduler.js';
+import {publishDue} from './owner-publishing.js';
 import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
 import {validType} from './post-types.js';
@@ -139,8 +140,12 @@ async function handle(req,env){
 }
 export default {
   async scheduled(event,env){
-    await cleanBeta(env.DB);
-    await draftMembers(env,event.scheduledTime);
+    if(event.cron==='30 * * * *'){
+      await cleanBeta(env.DB);
+      await draftMembers(env,event.scheduledTime);
+    }else if(event.cron==='* * * * *'){
+      await publishDue(env,event.scheduledTime);
+    }
   },
   async fetch(req,env){
     let result;

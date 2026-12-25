@@ -32,6 +32,22 @@ By default, Monday teaches an engineering lesson and Thursday covers a recent te
 
 ## [Open Studio](https://studio.adityakr1108.tech)
 
+### Cloudflare owner publishing
+
+The Worker checks approved owner posts every minute. It retries explicit rate-limit
+rejections and preparation failures for up to ten minutes. Unconfirmed LinkedIn
+submissions require a profile check before rescheduling. Expired windows and
+definitive rejections trigger an email to the owner.
+
+To activate after deploying, configure the Worker with the owner's existing
+`STUDIO_MEMBER`, `STUDIO_OWNER`, and `LINKEDIN_ACCESS_TOKEN`, and enable
+`OWNER_PUBLISHING_ENABLED=true`. The Worker also needs its existing D1 and
+MAIL bindings. Then set the GitHub Actions repository variable
+`CLOUDFLARE_PUBLISHING=true` to stop GitHub from publishing. GitHub continues
+preparing drafts and sending review reminders. Verify the Worker is configured
+before switching the GitHub variable. Never paste credentials into the repository.
+The Worker publisher is off by default until explicitly enabled.
+
 Use the owner Gmail address and enter the eight-digit sign-in code in the same browser within ten minutes. Each code works once. Sessions last twelve hours. Sign out on shared devices.
 
 - Select any upcoming date in **Calendar**, or choose **New post** and set the date. The date picker shows the current publication time in IST. Your scheduler controls recurring drafts. You can add a manual post on any open date. Moving a draft clears its approval and expires the earlier email link. **Generate with AI** uses the notes you paste. Include source text for news because the writer does not fetch URLs.

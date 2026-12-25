@@ -17,13 +17,13 @@ function rejection(stage,status){
     :'LinkedIn rejected the image upload. Review the attachment or choose Text only.';
   return 'LinkedIn could not complete '+(stage==='post'?'publishing':'the image upload')+'. Try again later.';
 }
-function send(url,token,body){
+export function send(url,token,body){
   const binary=body instanceof Uint8Array;
   return fetch(url,{method:binary?'PUT':'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
     headers:{Authorization:'Bearer '+token,'X-Restli-Protocol-Version':'2.0.0','Content-Type':binary?'image/png':'application/json'},
     body:binary?body:JSON.stringify(body)});
 }
-async function upload(author,token,visual){
+export async function upload(author,token,visual){
   const response=await send(api+'assets?action=registerUpload',token,{registerUploadRequest:{
     owner:author,recipes:['urn:li:digitalmediaRecipe:feedshare-image'],
     serviceRelationships:[{relationshipType:'OWNER',identifier:'urn:li:userGeneratedContent'}]}});

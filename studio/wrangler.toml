@@ -12,8 +12,8 @@ enabled = true
 enabled = true
 
 [triggers]
-# Hourly on the hour in India. Clean sessions and prepare opt-in member drafts.
-crons = ["30 * * * *"]
+# Check approved owner posts every minute; prepare member drafts hourly.
+crons = ["* * * * *", "30 * * * *"]
 
 [assets]
 directory = "./public"

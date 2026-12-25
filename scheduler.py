@@ -480,6 +480,8 @@ def tick(now):
         return cloud("timeline", member=os.environ["PUBLISH_AS"].strip())["events"]
     events = sorted(timeline(), key=lambda item: item["at"])
     for event in events:
+        if event["kind"] == "publish" and os.getenv("CLOUDFLARE_PUBLISHING") == "true":
+            continue
         target = datetime.fromtimestamp(event["at"]/1000, IST)
         if not start <= target < end:
             continue
