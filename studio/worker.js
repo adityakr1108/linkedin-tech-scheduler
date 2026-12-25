@@ -3,7 +3,8 @@ import {beta,cleanBeta} from './beta.js';
 import {readPlan,savePlan} from './schedule-store.js';
 import {defaults,publishAt,draftMinutes} from './plan.js';
 import {draftMembers} from './member-scheduler.js';
-import {publishDue} from './owner-publishing.js';
+import {refreshOwnerClock} from './owner-clock.js';
+export {OwnerPublishingClock} from './owner-clock.js';
 import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
 import {validType} from './post-types.js';
@@ -136,15 +137,18 @@ async function handle(req,env){
   if(!data||typeof data!=='object'||Array.isArray(data))return error('Invalid request.');
   if(['request','verify','logout'].includes(action))return login(req,env,action,data);
   if(!await owner(req,env))return error('Session expired. Sign in again.',401);
-  return content(env,action,data);
+  const result=await content(env,action,data);
+  if(result.ok&&['schedule','create','edit','approve','reject','withdraw'].includes(action)){
+    try{await refreshOwnerClock(env)}catch{console.error('studio_owner_clock_refresh_failed')}
+  }
+  return result;
 }
 export default {
   async scheduled(event,env){
     if(event.cron==='30 * * * *'){
       await cleanBeta(env.DB);
       await draftMembers(env,event.scheduledTime);
-    }else if(event.cron==='* * * * *'){
-      await publishDue(env,event.scheduledTime);
+      await refreshOwnerClock(env);
     }
   },
   async fetch(req,env){

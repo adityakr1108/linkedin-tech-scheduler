@@ -28,7 +28,7 @@ test('rate limits retry within the window; ambiguous delivery never retries',asy
   const x=setup(t);let calls=0;
   t.mock.method(globalThis,'fetch',async()=>{calls++;if(calls===1)return new Response(null,{status:429});throw Error('timeout')});
   await publishDue(x.env);assert.equal(x.state(),'approved');
-  await publishDue(x.env);assert.equal(x.state(),'claimed');assert.equal(x.mail.length,1);
+  await publishDue(x.env);assert.equal(x.state(),'claimed');assert.equal(x.mail.length,0);
   await publishDue(x.env);assert.equal(calls,2);
 });
 test('paused or unconfigured publisher never sends',async t=>{

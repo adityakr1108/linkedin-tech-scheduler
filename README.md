@@ -34,17 +34,19 @@ By default, Monday teaches an engineering lesson and Thursday covers a recent te
 
 ### Cloudflare owner publishing
 
-The Worker checks approved owner posts every minute. It retries explicit rate-limit
-rejections and preparation failures for up to ten minutes. Unconfirmed LinkedIn
-submissions require a profile check before rescheduling. Expired windows and
-definitive rejections trigger an email to the owner.
+The owner publishing clock uses Durable Object alarms at the reminder and
+publication times. It sends one reminder when a live post is still pending
+within 30 minutes of its deadline. Approved posts receive no reminder. Explicit
+rate-limit rejections and preparation failures can retry for up to ten minutes.
+Unconfirmed submissions require a profile check before rescheduling. Publishing
+failures are recorded in Worker logs.
 
 To activate after deploying, configure the Worker with the owner's existing
 `STUDIO_MEMBER`, `STUDIO_OWNER`, and `LINKEDIN_ACCESS_TOKEN`, and enable
 `OWNER_PUBLISHING_ENABLED=true`. The Worker also needs its existing D1 and
 MAIL bindings. Then set the GitHub Actions repository variable
 `CLOUDFLARE_PUBLISHING=true` to stop GitHub from publishing. GitHub continues
-preparing drafts and sending review reminders. Verify the Worker is configured
+preparing drafts. The Worker sends the pending-review reminder. Verify the Worker is configured
 before switching the GitHub variable. Never paste credentials into the repository.
 The Worker publisher is off by default until explicitly enabled.
 

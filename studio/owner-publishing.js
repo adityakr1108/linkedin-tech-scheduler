@@ -6,13 +6,7 @@ const api='https://api.linkedin.com/v2/ugcPosts';
 async function notify(env,row,reason){
   const marked=await env.DB.prepare("UPDATE reviews SET source=json_set(source,'$.publishNotice',?) WHERE id=? AND json_extract(source,'$.publishNotice') IS NULL RETURNING id")
     .bind(reason,row.id).first();
-  if(!marked)return;
-  try{
-    await env.MAIL.send({from:{name:'Aditya Studio',email:'contact@adityakr1108.tech'},to:env.STUDIO_OWNER,
-      subject:'Studio publishing needs attention',
-      text:'Your post for '+row.day+' could not be confirmed. '+reason+
-        ' Open https://studio.adityakr1108.tech and check LinkedIn before rescheduling.'});
-  }catch{console.error('studio_publish_notification_failed')}
+  if(marked)console.warn('studio_publish_failed',row.id,reason);
 }
 
 export async function publishDue(env,time=Date.now()){
@@ -21,7 +15,7 @@ export async function publishDue(env,time=Date.now()){
   if(!member||!token||!env.STUDIO_OWNER||!env.MAIL){
     console.error('studio_publisher_configuration_missing');return;
   }
-  const now=Date.now();
+  const now=time;
   const uncertain=await env.DB.prepare("SELECT id,day FROM reviews WHERE member=? AND test=0 AND state='claimed' AND deadline<? AND deadline>=? AND json_extract(source,'$.publishNotice') IS NULL LIMIT 20")
     .bind(member,now-windowMs,now-86400000).all();
   for(const row of uncertain.results)await notify(env,row,'Delivery is unconfirmed. Check LinkedIn before rescheduling.');

@@ -445,8 +445,9 @@ def send_for_review(now, test_topic=None):
         raise RuntimeError("Outside the review window.")
     rule = plan.get("rule")
     member = author()
+    quiet = not test
     if not test:
-        reminder = cloud("remind", member=member, day=local.date().isoformat(), topic=topic)
+        reminder = cloud("remind", member=member, day=local.date().isoformat(), topic=topic, silent=quiet)
         if reminder["reserved"]:
             summary("Studio slot", "Review reminder sent." if reminder["sent"] else "Slot already handled.")
             return
@@ -461,7 +462,10 @@ def send_for_review(now, test_topic=None):
         kind = rule["topic"] if rule else topic
         source, text = reviewed_draft(kind, candidates(kind, now, history), history)
     response = cloud("submit", day=local.date().isoformat(), member=member,
-                     topic=topic, test=test, source=source, body=text, revision=plan.get("revision", ""))
+                     topic=topic, test=test, source=source, body=text, revision=plan.get("revision", ""), silent=quiet)
+    if quiet and response.get("saved") is True:
+        summary("Saved for review", "Studio will remind you if approval is still pending 30 minutes before publishing.")
+        return
     if response.get("sent") is not True:
         raise RuntimeError("Review email unconfirmed.")
     summary("Test email accepted" if test else "Sent for approval", "Check Studio or your inbox.")

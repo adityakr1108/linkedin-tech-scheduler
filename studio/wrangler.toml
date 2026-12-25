@@ -12,8 +12,16 @@ enabled = true
 enabled = true
 
 [triggers]
-# Check approved owner posts every minute; prepare member drafts hourly.
-crons = ["* * * * *", "30 * * * *"]
+# Prepare member drafts and refresh the owner alarm hourly.
+crons = ["30 * * * *"]
+
+[[durable_objects.bindings]]
+name = "OWNER_CLOCK"
+class_name = "OwnerPublishingClock"
+
+[[migrations]]
+tag = "owner-clock-v1"
+new_sqlite_classes = ["OwnerPublishingClock"]
 
 [assets]
 directory = "./public"
