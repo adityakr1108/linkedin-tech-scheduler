@@ -640,3 +640,21 @@ test('public LinkedIn signup requires no invitation and starts with no AI grant'
   assert.equal(user.session.data.connected,true);
   assert.equal(user.session.data.ai.status,'none');
 });
+
+test('public OTP reports a Redis credential failure without logging request data',async t=>{
+  const x=setup(t);
+  Object.assign(x.env,{STUDIO_PUBLIC_SIGNUP:'true',UPSTASH_REDIS_REST_URL:' https://redis.example.test ',
+    UPSTASH_REDIS_REST_TOKEN:' fake-private-token ',STUDIO_OTP_RESEND_KEY:'private-resend-key',
+    STUDIO_OTP_FROM:'otp@example.test',OTP_QUEUE:{async send(){assert.fail('Queue must not run')}}});
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    assert.equal(url,'https://redis.example.test');
+    assert.equal(options.headers.authorization,'Bearer fake-private-token');
+    return Response.json({error:'WRONGPASS fake-private-token'},{status:401});
+  });
+  const warn=t.mock.method(console,'warn',()=>{});
+  const result=await x.call('email-request',{email:'private-user@example.test'});
+  assert.equal(result.status,503);
+  assert.deepEqual(warn.mock.calls.map(call=>call.arguments),[['studio_otp_failure',{
+    action:'email-request',stage:'redis_set',reason:'invalid_credentials',upstreamStatus:401
+  }]]);
+});

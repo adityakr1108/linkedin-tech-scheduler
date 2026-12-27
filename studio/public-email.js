@@ -32,12 +32,46 @@ function code(){
   do{crypto.getRandomValues(n)}while(n[0]>=4200000000);
   return String(n[0]%100000000).padStart(8,'0');
 }
+class OtpServiceError extends Error {
+  constructor(stage,reason,status){
+    super('OTP dependency unavailable');
+    this.stage=stage;
+    this.reason=reason;
+    this.status=status;
+  }
+}
+
+function logFailure(err,action='delivery'){
+  console.warn('studio_otp_failure',{
+    action,stage:err instanceof OtpServiceError?err.stage:'internal',
+    reason:err instanceof OtpServiceError?err.reason:'unexpected',
+    ...(err instanceof OtpServiceError&&err.status?{upstreamStatus:err.status}:{})
+  });
+}
+
+async function step(stage,operation){
+  try{return await operation()}
+  catch(err){if(err instanceof OtpServiceError)throw err;throw new OtpServiceError(stage,'operation_failed')}
+}
+
 async function redis(env,...command){
-  const response=await fetch(env.UPSTASH_REDIS_REST_URL,{method:'POST',redirect:'error',
-    headers:{authorization:'Bearer '+env.UPSTASH_REDIS_REST_TOKEN,'content-type':'application/json'},
-    body:JSON.stringify(command),signal:AbortSignal.timeout(3500)});
-  const result=await response.json();
-  if(!response.ok||result.error)throw Error('Verification store unavailable');
+  const stage='redis_'+command[0].toLowerCase();
+  let response;
+  try{
+    response=await fetch(env.UPSTASH_REDIS_REST_URL.trim(),{method:'POST',redirect:'error',
+      headers:{authorization:'Bearer '+env.UPSTASH_REDIS_REST_TOKEN.trim(),'content-type':'application/json'},
+      body:JSON.stringify(command),signal:AbortSignal.timeout(3500)});
+  }catch(err){
+    throw new OtpServiceError(stage,err?.name==='TimeoutError'?'timeout':'request_failed');
+  }
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||!result||result.error||!Object.hasOwn(result,'result')){
+    const providerError=typeof result?.error==='string'?result.error:'';
+    const reason=response.status===401||/WRONGPASS|NOAUTH/i.test(providerError)?'invalid_credentials':
+      response.status===403||/NOPERM|READONLY|read.only/i.test(providerError)?'write_permission':
+      response.status===429?'rate_limited':result?.error?'command_rejected':'invalid_response';
+    throw new OtpServiceError(stage,reason,response.status);
+  }
   return result.result;
 }
 const consume=`
@@ -54,9 +88,21 @@ if item.attempts>=5 then redis.call('DEL',KEYS[1],KEYS[2])
 else redis.call('SET',KEYS[1],cjson.encode(item),'KEEPTTL') end
 return false`;
 
-export async function publicEmail(req,env,action,data,s,{hash,createSession,signup}){
-  if(!env.UPSTASH_REDIS_REST_URL||!env.UPSTASH_REDIS_REST_TOKEN||!env.OTP_QUEUE||!env.BETA_SESSION_KEY||!env.STUDIO_OTP_RESEND_KEY||!env.STUDIO_OTP_FROM)
+export async function publicEmail(req,env,action,data,s,helpers){
+  const required=['UPSTASH_REDIS_REST_URL','UPSTASH_REDIS_REST_TOKEN','OTP_QUEUE','BETA_SESSION_KEY','STUDIO_OTP_RESEND_KEY','STUDIO_OTP_FROM'];
+  const missing=required.filter(name=>typeof env[name]==='string'?!env[name].trim():!env[name]);
+  if(missing.length){
+    console.warn('studio_otp_config_missing',{missing});
     return error('Email verification is temporarily unavailable.',503);
+  }
+  try{return await processEmail(req,env,action,data,s,helpers)}
+  catch(err){
+    logFailure(err,action);
+    return error('Email verification is temporarily unavailable. Try again shortly.',503);
+  }
+}
+
+async function processEmail(req,env,action,data,s,{hash,createSession,signup}){
   const binding=action.startsWith('email-bind-');
   if(binding&&(!s||s.tag!==data.tag))return error('Sign in again.',401);
   if(action.endsWith('request')){
@@ -65,13 +111,13 @@ export async function publicEmail(req,env,action,data,s,{hash,createSession,sign
     const profile=data.signup;
     if(profile&&(!['name','mobile','role'].every(field=>typeof profile[field]==='string'&&profile[field].trim().length>=2&&profile[field].length<=90)||
        !/^\+?[\d ()-]{7,24}$/.test(profile.mobile)||data.consent!==true))return error('Enter your name, mobile number and role, then confirm the terms.');
-    const emailHash=await mac(env,'address:'+email);
-    if(!await allow(env.DB,'member-email-ip:'+(req.headers.get('CF-Connecting-IP')||'local'),minutes,20)||
+    const emailHash=await step('challenge_key',()=>mac(env,'address:'+email));
+    if(!await step('d1_rate_limit',()=>allow(env.DB,'member-email-ip:'+(req.headers.get('CF-Connecting-IP')||'local'),minutes,20))||
        !await redis(env,'SET',keyPrefix+'rate:'+emailHash,'1','NX','EX',60))return error('Wait a minute before requesting another code.',429);
     const nonce=random(),id=await hash(nonce),pin=code();
     const purpose=binding?'bind':'login';
-    const target=binding?s.member:(await env.DB.prepare('SELECT member FROM beta_emails WHERE email_hash=?')
-      .bind(emailHash).first())?.member;
+    const target=binding?s.member:(await step('d1_email_lookup',()=>env.DB.prepare('SELECT member FROM beta_emails WHERE email_hash=?')
+      .bind(emailHash).first()))?.member;
     if(target||profile){
       const record={emailHash,member:target||'',purpose,secret:await mac(env,'code:'+nonce+pin),attempts:0,
         profile:!target&&profile?await encrypt(env,id,{name:profile.name.trim(),mobile:profile.mobile.trim(),role:profile.role.trim()}):null};
@@ -79,7 +125,8 @@ export async function publicEmail(req,env,action,data,s,{hash,createSession,sign
       await redis(env,'EVAL',"redis.call('SET',KEYS[1],ARGV[1],'EX',600); redis.call('SET',KEYS[2],ARGV[2],'EX',600); return 1",
         2,keyPrefix+'code:'+id,keyPrefix+'mail:'+id,JSON.stringify(record),delivery);
       try{await env.OTP_QUEUE.send({id})}catch{
-        await redis(env,'DEL',keyPrefix+'code:'+id,keyPrefix+'mail:'+id);
+        logFailure(new OtpServiceError('queue_send','operation_failed'),action);
+        try{await redis(env,'DEL',keyPrefix+'code:'+id,keyPrefix+'mail:'+id)}catch(err){logFailure(err,action)}
         return error('Could not queue the code. Try again shortly.',503);
       }
     }
@@ -105,7 +152,7 @@ export async function publicEmail(req,env,action,data,s,{hash,createSession,sign
   }
   const member=row.profile?await signup(row.emailHash,await decrypt(env,id,row.profile)):
     (await env.DB.prepare('SELECT member FROM beta_emails WHERE member=? AND email_hash=?').bind(row.member,row.emailHash).first())?.member;
-  const session=member&&await createSession(member);
+  const session=member&&await step('d1_session',()=>createSession(member));
   return session?json({ok:true},200,[session,cookie('',0)]):denied();
 }
 
@@ -120,9 +167,9 @@ export async function deliverOtp(batch,env){
         const {email,pin,binding}=await decrypt(env,id,sealed);
         const {subject,text,html}=memberOtpEmail(pin,binding);
         const result=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',
-          signal:AbortSignal.timeout(8000),headers:{authorization:'Bearer '+env.STUDIO_OTP_RESEND_KEY,
+          signal:AbortSignal.timeout(8000),headers:{authorization:'Bearer '+env.STUDIO_OTP_RESEND_KEY.trim(),
             'content-type':'application/json','idempotency-key':'studio-otp/'+id},
-          body:JSON.stringify({from:'Studio <'+env.STUDIO_OTP_FROM+'>',to:[email],subject,text,html})});
+          body:JSON.stringify({from:'Studio <'+env.STUDIO_OTP_FROM.trim()+'>',to:[email],subject,text,html})});
         if(!result.ok){
           if([400,401,403,422].includes(result.status)){
             await redis(env,'DEL',keyPrefix+'code:'+id,mailKey);
@@ -130,11 +177,11 @@ export async function deliverOtp(batch,env){
             message.ack();
             continue;
           }
-          throw Error('Email delivery unavailable');
+          throw new OtpServiceError('resend_send','retryable_response',result.status);
         }
         await redis(env,'DEL',mailKey);
       }
       message.ack();
-    }catch{message.retry({delaySeconds:15})}
+    }catch(err){logFailure(err);message.retry({delaySeconds:15})}
   }
 }
