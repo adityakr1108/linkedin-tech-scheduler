@@ -546,6 +546,7 @@ test('public email signup queues delivery, permits manual drafts, and requires L
   const linkedin=globalThis.fetch;
   t.mock.method(globalThis,'fetch',async (url,options)=>{
     if(url==='https://api.resend.com/emails'){
+      assert.equal(options.redirect,'manual');
       assert.match(options.headers['idempotency-key'],/^studio-otp\//);
       email=JSON.parse(options.body);
       return Response.json({id:'queued-email'});
@@ -648,6 +649,7 @@ test('public OTP reports a Redis credential failure without logging request data
     STUDIO_OTP_FROM:'otp@example.test',OTP_QUEUE:{async send(){assert.fail('Queue must not run')}}});
   t.mock.method(globalThis,'fetch',async (url,options)=>{
     assert.equal(url,'https://redis.example.test');
+    assert.equal(options.redirect,'manual');
     assert.equal(options.headers.authorization,'Bearer fake-private-token');
     return Response.json({error:'WRONGPASS fake-private-token'},{status:401});
   });
@@ -657,4 +659,21 @@ test('public OTP reports a Redis credential failure without logging request data
   assert.deepEqual(warn.mock.calls.map(call=>call.arguments),[['studio_otp_failure',{
     action:'email-request',stage:'redis_set',reason:'invalid_credentials',upstreamStatus:401
   }]]);
+});
+
+test('public OTP stops on a Redis redirect without forwarding credentials',async t=>{
+  const x=setup(t);
+  Object.assign(x.env,{STUDIO_PUBLIC_SIGNUP:'true',UPSTASH_REDIS_REST_URL:'https://redis.example.test',
+    UPSTASH_REDIS_REST_TOKEN:'test-token',STUDIO_OTP_RESEND_KEY:'test-resend-key',
+    STUDIO_OTP_FROM:'otp@example.test',OTP_QUEUE:{async send(){assert.fail('Queue must not run')}}});
+  const fetch=t.mock.method(globalThis,'fetch',async (url,options)=>{
+    assert.equal(url,'https://redis.example.test');
+    assert.equal(options.redirect,'manual');
+    return new Response(null,{status:307,headers:{Location:'https://other.example.test'}});
+  });
+  const warn=t.mock.method(console,'warn',()=>{});
+  const result=await x.call('email-request',{email:'member@example.test'});
+  assert.equal(result.status,503);
+  assert.equal(fetch.mock.callCount(),1);
+  assert.equal(warn.mock.calls[0].arguments[1].upstreamStatus,307);
 });
