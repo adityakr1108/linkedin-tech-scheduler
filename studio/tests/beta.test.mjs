@@ -10,7 +10,7 @@ const origin='https://studio.adityakr1108.tech',month='2027-01',day=month+'-11';
 function setup(t){
   const sql=new DatabaseSync(':memory:');
   t.after(()=>sql.close());
-  for(const file of ['schema.sql','beta.sql','schedules.sql','member-publishing.sql'])sql.exec(readFileSync(file,'utf8'));
+  for(const file of ['schema.sql','beta.sql','schedules.sql','member-publishing.sql','public-studio.sql'])sql.exec(readFileSync(file,'utf8'));
   function prepare(q){
     const stmt=sql.prepare(q);
     function bind(...args){
@@ -538,4 +538,105 @@ test('removal deletes only the selected workspace and stale references cannot re
   assert.equal((await remove()).status,409);
   assert.equal((await owner.list()).total,2);
   assert.equal((await other.act('calendar',{month})).data.posts[0].body,'Keep this');
+});
+
+test('public email signup queues delivery, permits manual drafts, and requires LinkedIn for sharing',async t=>{
+  const x=setup(t),store=new Map(),queue=[];
+  let email;
+  const linkedin=globalThis.fetch;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(url==='https://api.resend.com/emails'){
+      assert.match(options.headers['idempotency-key'],/^studio-otp\//);
+      email=JSON.parse(options.body);
+      return Response.json({id:'queued-email'});
+    }
+    if(url!=='https://redis.example.test')return linkedin(url,options);
+    const [command,...args]=JSON.parse(options.body);
+    let result;
+    if(command==='SET'){
+      result=args.includes('NX')&&store.has(args[0])?null:'OK';
+      if(result)store.set(args[0],args[1]);
+    }else if(command==='GET')result=store.get(args[0])??null;
+    else if(command==='DEL'){for(const key of args)store.delete(key);result=1}
+    else if(command==='EVAL'){
+      const [script,count,codeKey,mailKey,...values]=args;
+      assert.equal(count,2);
+      if(script.includes('ARGV[3]')){
+        const record=JSON.parse(store.get(codeKey)||'null');
+        if(record&&record.purpose===values[0]&&record.secret===values[1]){
+          result=JSON.stringify(record);store.delete(codeKey);store.delete(mailKey);
+        }else result=null;
+      }else{store.set(codeKey,values[0]);store.set(mailKey,values[1]);result=1}
+    }else throw Error('Unrecognized Redis command');
+    return Response.json({result});
+  });
+  Object.assign(x.env,{STUDIO_PUBLIC_SIGNUP:'true',STUDIO_AI_MONTHLY_LIMIT:'9',
+    UPSTASH_REDIS_REST_URL:'https://redis.example.test',UPSTASH_REDIS_REST_TOKEN:'mock',
+    OTP_QUEUE:{async send(value){queue.push(value)}},STUDIO_OTP_RESEND_KEY:'mock',STUDIO_OTP_FROM:'otp@example.test'});
+  const requested=await x.call('email-request',{email:'new@example.test',
+    signup:{name:'Example Engineer',mobile:'+919876543210',role:'Backend Developer'},consent:true});
+  assert.equal(requested.status,200);
+  assert.equal(email,undefined);
+  assert.equal(queue.length,1);
+  assert.deepEqual(Object.keys(queue[0]),['id']);
+  let ack=false;
+  await worker.queue({messages:[{body:queue[0],ack(){ack=true},retry(){assert.fail('Unexpected retry')}}]},x.env);
+  assert.equal(ack,true);
+  const code=email.text.match(/Verification code: (\d{8})/)[1];
+  const verified=await x.call('email-verify',{code},requested.cookies[0]);
+  assert.equal(verified.status,200);
+  assert.equal((await x.call('email-verify',{code},requested.cookies[0])).status,401);
+  const memberCookie=verified.cookies[0];
+  const calendar=await x.call('calendar',{month},memberCookie);
+  assert.equal(calendar.data.name,'Example Engineer');
+  assert.equal(calendar.data.connected,false);
+  assert.equal(calendar.data.ai.status,'none');
+  const act=(path,data={})=>x.call(path,{tag:calendar.data.tag,...data},memberCookie);
+  const draft=(await act('save',{day,body:'An original manual post',mode:'none'})).data.row;
+  const publish={id:draft.id,version:draft.version,visual:'none',confirm:true};
+  assert.equal((await act('publish',publish)).status,403);
+  assert.equal((await act('write',{notes:'How checkout retries work'})).status,403);
+  assert.equal((await act('ai-request',{reason:'Review my resume and plan technical articles.'})).status,200);
+  assert.equal((await act('ai-manage')).status,401);
+  assert.equal((await act('save',{id:draft.id,version:draft.version,day,body:'Still allowed to edit while pending',mode:'none'})).status,200);
+
+  const started=await act('start',{connect:true,consent:true,notice:'directory-v1'});
+  const state=new URL(started.data.url).searchParams.get('state');
+  const linked=await x.call('callback?code=external&state='+state,undefined,started.cookies[0]);
+  assert.equal(linked.location,origin+'/beta');
+  const connected=await x.call('calendar',{month},linked.cookies[1]);
+  assert.equal(connected.data.connected,true);
+  assert.equal(connected.data.posts[0].id,draft.id);
+  const current=connected.data.posts[0];
+  const published=await x.call('publish',{...publish,version:current.version,tag:connected.data.tag},linked.cookies[1]);
+  assert.equal(published.status,200,JSON.stringify(published.data));
+  assert.equal(x.sends[0].body.author,'urn:li:person:external');
+
+  const owner=await admin(x);
+  const requests=await x.call('ai-manage',{page:0},owner.cookie);
+  assert.equal(requests.status,200,JSON.stringify(requests.data));
+  const grant=requests.data.requests[0];
+  const approval=await x.call('ai-manage',{member:grant.member,updated:grant.updated,status:'approved',allowance:3},owner.cookie);
+  assert.equal(approval.status,200);
+  const resume='Backend Developer. Built a Go service to accept and validate checkout requests. Used PostgreSQL transactions and a checkout key to prevent duplicate orders.';
+  let calls=0;
+  x.env.AI={async run(){calls++;return {response:JSON.stringify({
+    currentRole:'Backend Developer',targetRole:'Backend Engineer',level:'Mid',ratings:[4,3,3,3,4,2],
+    findings:[{heading:'Explain the scope',quote:'Used PostgreSQL transactions and a checkout key to prevent duplicate orders.',
+      issue:'The scope is unclear.',why:'Readers need context.',fix:'Name the operation and write down the failure case.',rewrite:''}]
+  })}}};
+  const review=()=>x.call('resume-review',{text:resume,target:'Backend Engineer',level:'Mid',tag:connected.data.tag},linked.cookies[1]);
+  const report=await review();
+  assert.equal(report.status,200,JSON.stringify(report.data));
+  assert.equal(report.data.score,80);
+  assert.equal((await review()).status,429);
+  assert.equal(calls,1);
+});
+
+test('public LinkedIn signup requires no invitation and starts with no AI grant',async t=>{
+  const x=setup(t);
+  x.env.STUDIO_PUBLIC_SIGNUP='true';
+  const user=await x.login('publicMember',null);
+  assert.equal(user.session.data.connected,true);
+  assert.equal(user.session.data.ai.status,'none');
 });

@@ -1,6 +1,6 @@
 import {validType} from './post-types.js';
 export const weekdays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-export const contexts={library:'Engineering library',news:'Latest tech news',notes:'My own notes'};
+export const contexts={library:'Engineering library',news:'Latest tech news',notes:'My own notes',career:'Approved career facts'};
 export const formats={auto:'Match post type',guide:'Breakdown',steps:'Checklist',brief:'Short take'};
 export const images={auto:'Auto graphic',cover:'Headline cover',none:'Text only'};
 export function clockText(minutes){
@@ -29,7 +29,7 @@ export function validatePlan(input,owner){
     publish>=1440||publish<=hour*60+minute))return null;
   for(const rule of input.days){
     if(rule===null)continue;
-    if(!validType(rule?.topic)||!Object.keys(contexts).includes(rule.context)||
+    if(!validType(rule?.topic)||!Object.keys(contexts).includes(rule.context)||(owner&&rule.context==='career')||
       (rule.context==='notes'&&notes.length<20))return null;
   }
   if(!paused&&!input.days.some(Boolean))return null;

@@ -14,15 +14,16 @@ export async function publishMemberDue(env,now=Date.now()){
     const fail=message=>db.prepare('UPDATE beta_publications SET failure=? WHERE post=? AND version=?')
       .bind(message,row.post,row.version).run();
     if(now-row.publish_at>600000){await fail('Publishing window expired. Review and schedule again.');continue}
-    let token;
-    try{token=await savedMemberConnection(env,row.member)}catch{}
-    if(!token){await fail('Reconnect LinkedIn in Account before scheduling again.');continue}
+    let connection;
+    try{connection=await savedMemberConnection(env,row.member)}catch{}
+    if(!connection){await fail('Reconnect LinkedIn in Account before scheduling again.');continue}
     const claim=await db.prepare("UPDATE beta_posts SET status='sending' WHERE id=? AND member=? AND version=? AND status='draft' AND EXISTS(SELECT 1 FROM beta_publications q JOIN beta_members m ON m.member=q.member WHERE q.post=beta_posts.id AND q.version=beta_posts.version AND q.failure IS NULL AND m.revoked_at IS NULL) RETURNING id")
       .bind(row.post,row.member,row.version).first();
     if(!claim)continue;
     let status='draft',failure='Image preparation failed. Review the attachment.';
     try{
-      const author='urn:li:person:'+row.member;
+      const {subject,token}=connection;
+      const author='urn:li:person:'+subject;
       const content={shareCommentary:{text:row.body},shareMediaCategory:'NONE'};
       if(row.visual!=='none'){
         const asset=await upload(author,token,row.visual);

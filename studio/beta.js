@@ -5,6 +5,9 @@ import {complete} from './writer.js';
 import {instructions,formatPost,styles} from './post.js';
 import {validType} from './post-types.js';
 import {memberEmail} from './member-email.js';
+import {publicEmail} from './public-email.js';
+import {aiStatus,requestAI,manageAI,budgetedWriter} from './ai-access.js';
+import {reviewResume,careerFacts} from './resume-review.js';
 import {fetchNews,chooseNews} from './news.js';
 import {writeStory,readStory} from './story.js';
 
@@ -52,7 +55,8 @@ export async function savedMemberConnection(env,member){
   if(!row)return null;
   const [iv,cipher]=row.sealed.split('.');
   const plain=await crypto.subtle.decrypt(context('connection-v1',member,row.expires,bytes(iv)),await key(env),bytes(cipher));
-  return JSON.parse(new TextDecoder().decode(plain)).token||null;
+  const grant=JSON.parse(new TextDecoder().decode(plain));
+  return grant.token?{token:grant.token,subject:grant.subject||member}:null;
 }
 async function emailSession(env,member){
   const db=env.DB,now=Date.now();
@@ -64,16 +68,16 @@ async function emailSession(env,member){
     const plain=await crypto.subtle.decrypt(context(id,member,expires,bytes(iv)),await key(env),bytes(cipher));
     return JSON.parse(new TextDecoder().decode(plain));
   }
-  let name='LinkedIn member',token=null;
+  let name='Studio member',token=null,subject=null;
   if(row.sealed){
     const saved=await unseal('connection-v1',row.expires,row.sealed);
     name=saved.name||name;
-    if(row.expires>now)token=saved.token;
+    if(row.expires>now){token=saved.token;subject=saved.subject||member}
   }else if(row.display_name){
     try{name=await unseal('directory-v1',row.consent,row.display_name)}catch{}
   }
   const raw=random(),id=await hash(raw),expires=now+12*hour;
-  const sealed=await seal(env,id,member,expires,{name,token,tokenExpires:row.expires||0});
+  const sealed=await seal(env,id,member,expires,{name,token,subject,tokenExpires:row.expires||0});
   const inserted=await db.prepare('INSERT INTO beta_sessions(id,member,sealed,expires) SELECT ?,member,?,? FROM beta_members WHERE member=? AND revoked_at IS NULL RETURNING id')
     .bind(id,sealed,expires,member).first();
   return inserted?cookie(sessionCookie,raw,12*3600):null;
@@ -82,18 +86,66 @@ export async function cleanBeta(db){
   await db.batch(['beta_invites','beta_oauth','beta_sessions','beta_email_codes','beta_connections'].map(table=>
     db.prepare('DELETE FROM '+table+' WHERE expires<=?').bind(Date.now())));
 }
-function redirect(status,session='',seconds=0){
+function redirect(status,session,seconds=0){
   const headers=new Headers({Location:root+(status?'?notice='+status:''),'Cache-Control':'no-store'});
   headers.append('Set-Cookie',cookie(loginCookie,'',0));
-  headers.append('Set-Cookie',cookie(sessionCookie,session,seconds));
+  if(session)headers.append('Set-Cookie',cookie(sessionCookie,session,seconds));
   return new Response(null,{status:303,headers});
 }
+async function signup(env,emailHash,profile){
+  const db=env.DB,now=Date.now(),member='email:'+crypto.randomUUID();
+  const name=await seal(env,'directory-v1',member,now,profile.name);
+  const details=await seal(env,'profile-v1',member,0,profile);
+  try{
+    await db.batch([
+      db.prepare('INSERT INTO beta_members(member,joined,consent,admission) VALUES(?,?,?,?)').bind(member,now,now,random()),
+      db.prepare('INSERT INTO beta_emails(member,email_hash,verified) VALUES(?,?,?)').bind(member,emailHash,now),
+      db.prepare('INSERT INTO beta_directory(member,display_name,last_seen) VALUES(?,?,?)').bind(member,name,now),
+      db.prepare('INSERT INTO beta_profiles(member,profile_sealed) VALUES(?,?)').bind(member,details)
+    ]);
+    return member;
+  }catch{
+    return (await db.prepare('SELECT member FROM beta_emails WHERE email_hash=?').bind(emailHash).first())?.member;
+  }
+}
+
+async function publicLinkedinMember(env,subject,flow,now){
+  const db=env.DB;
+  if(flow.invite?.startsWith('link:')){
+    const linked=await db.prepare(`INSERT INTO beta_linkedin(subject,member)
+      SELECT ?,s.member FROM beta_sessions s JOIN beta_members m USING(member)
+      WHERE s.id=? AND s.expires>? AND m.revoked_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM beta_members legacy WHERE legacy.member=? AND legacy.member<>s.member)
+      ON CONFLICT DO NOTHING RETURNING member`)
+      .bind(subject,flow.invite.slice(5),now,subject).first();
+    if(linked)return linked.member;
+    return (await db.prepare(`SELECT l.member FROM beta_linkedin l JOIN beta_sessions s USING(member)
+      JOIN beta_members m USING(member) WHERE l.subject=? AND s.id=? AND s.expires>? AND revoked_at IS NULL`)
+      .bind(subject,flow.invite.slice(5),now).first())?.member;
+  }
+  const linked=await db.prepare('SELECT member FROM beta_linkedin WHERE subject=?').bind(subject).first();
+  if(linked)return linked.member;
+  await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO beta_members(member,joined,consent,admission)
+      SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM beta_linkedin WHERE subject=?)`).bind(subject,now,now,random(),subject),
+    db.prepare(`INSERT OR IGNORE INTO beta_linkedin(subject,member)
+      SELECT member,member FROM beta_members WHERE member=? AND revoked_at IS NULL`).bind(subject)
+  ]);
+  return (await db.prepare('SELECT member FROM beta_linkedin WHERE subject=?').bind(subject).first())?.member;
+}
+
 async function start(req,env,data){
   if(!ready(env))return error('LinkedIn sign-in is awaiting configuration.',503);
   if(data.consent!==true||data.notice!=='directory-v1')return error('Refresh the page and review the current terms before connecting.');
   if(!await allow(env.DB,'beta-login:'+(req.headers.get('CF-Connecting-IP')||'local'),600000,15))
     return error('Please try again in ten minutes.',429);
-  const state=random(), browser=random(), invite=data.invite?await hash(String(data.invite)):null;
+  const state=random(),browser=random();
+  let invite=data.invite?await hash(String(data.invite)):null;
+  if(data.connect&&env.STUDIO_PUBLIC_SIGNUP==='true'){
+    const current=await session(req,env);
+    if(!current||current.tag!==data.tag)return error('Sign in again to connect LinkedIn.',401);
+    invite='link:'+current.id;
+  }
   await env.DB.prepare('INSERT INTO beta_oauth(id,invite,expires) VALUES(?,?,?)')
     .bind(await hash('directory-v1:'+state+browser),invite,Date.now()+600000).run();
   const query=new URLSearchParams({response_type:'code',client_id:env.LINKEDIN_CLIENT_ID.trim(),
@@ -132,21 +184,23 @@ async function finish(req,env,params,trace){
     console.warn('beta_oauth_identity_rejected',info.status);
     return redirect('identity');
   }
-  const {sub:member,name}=await info.json();
-  if(typeof member!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(member))return redirect('identity');
+  const {sub:subject,name}=await info.json();
+  if(typeof subject!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(subject))return redirect('identity');
+  const member=env.STUDIO_PUBLIC_SIGNUP==='true'?await publicLinkedinMember(env,subject,flow,Date.now()):subject;
+  if(!member)return redirect(flow.invite?.startsWith('link:')?'linked':'revoked');
   trace.stage='encryption';
   const now=Date.now(),seconds=Math.min(12*3600,grant.expires_in-60),expires=now+seconds*1000;
   const raw=random(),id=await hash(raw);
   const display=String(name||'LinkedIn member').slice(0,90);
-  const sealed=await seal(env,id,member,expires,{token:grant.access_token,name:display});
+  const sealed=await seal(env,id,member,expires,{token:grant.access_token,name:display,subject,tokenExpires:expires});
   const directoryName=await seal(env,'directory-v1',member,now,display);
   const connectionExpires=now+(grant.expires_in-60)*1000;
-  const connection=await seal(env,'connection-v1',member,connectionExpires,{token:grant.access_token,name:display});
+  const connection=await seal(env,'connection-v1',member,connectionExpires,{token:grant.access_token,name:display,subject});
   // D1 batches are transactional. A new account can only be created from an unspent invitation.
   const old=read(req,sessionCookie);
   trace.stage='storage';
   const [, , , ,saved]=await db.batch([
-    db.prepare('DELETE FROM beta_sessions WHERE id=?').bind(old?await hash(old):''),
+    db.prepare('DELETE FROM beta_sessions WHERE id=?').bind(flow.invite?.startsWith('link:')?flow.invite.slice(5):old?await hash(old):''),
     db.prepare('INSERT OR IGNORE INTO beta_members(member,joined,consent,admission) SELECT ?,?,?,id FROM beta_invites WHERE id=? AND expires>?')
       .bind(member,now,now,flow.invite,now),
     db.prepare('DELETE FROM beta_invites WHERE id=? AND EXISTS(SELECT 1 FROM beta_members WHERE admission=beta_invites.id)').bind(flow.invite),
@@ -179,9 +233,15 @@ async function memberAction(env,s,action,data){
       .bind(s.member,data.month+'-01',data.month+'-31').all();
     const recent=await db.prepare('SELECT topic FROM beta_posts WHERE member=? ORDER BY modified DESC,rowid DESC LIMIT 1').bind(s.member).first();
     const emailReady=!!await db.prepare('SELECT 1 FROM beta_emails WHERE member=?').bind(s.member).first();
-    return json({name:s.name,tag:s.tag,posts:results,plan:await readPlan(db,s.member,false),defaultType:recent?.topic||'custom',emailReady,connected:!!s.token});
+    return json({name:s.name,tag:s.tag,posts:results,plan:await readPlan(db,s.member,false),defaultType:recent?.topic||'custom',emailReady,connected:!!s.token,ai:await aiStatus(env,s.member)});
   }
   if(data.tag!==s.tag)return error('Your account changed. Refresh before continuing.',403);
+  if(env.STUDIO_PUBLIC_SIGNUP==='true'){
+    if(action==='ai-request')return requestAI(env,s.member,data.reason);
+    if(action==='resume-review')return reviewResume(env,s.member,data);
+    if(action==='career-facts')return careerFacts(env,s.member,data);
+    if(action==='ai-status')return json(await aiStatus(env,s.member));
+  }
   if(action==='posts'){
     const filters={
       queue:"status='draft' AND NOT EXISTS(SELECT 1 FROM beta_publications WHERE post=beta_posts.id AND failure IS NULL)",
@@ -198,7 +258,11 @@ async function memberAction(env,s,action,data){
       .bind(...args).all();
     return json({posts:results.slice(0,50),more:results.length>50});
   }
-  if(action==='schedule')return savePlan(db,s.member,data.plan,s);
+  if(action==='schedule'){
+    if(data.plan?.paused===false&&(await aiStatus(env,s.member)).status!=='approved')
+      return error('Request AI access to enable scheduled AI drafts.',403);
+    return savePlan(db,s.member,data.plan,s);
+  }
   if(action==='logout'||action==='disconnect'){
     if(action==='disconnect'){
       if(data.confirm!==true)return error('Confirm deletion.');
@@ -223,7 +287,10 @@ async function memberAction(env,s,action,data){
       if(!source)return error('No fresh matching announcement was found in the GitHub or Cloudflare feeds. Try a broader topic or provide source notes.',422);
       notes=source.notes;url=source.url;
     }
-    const {body:text,visual}=await writeStory(complete,env,instructions(data.style||'auto',data.topic),{notes,perspective:data.perspective});
+    const access=await aiStatus(env,s.member);
+    if(access.status!=='approved')return error('Request AI access before generating drafts.',403);
+    if(access.allowance!==null&&access.used>=access.allowance)return error('Your monthly AI allowance is used up.',429);
+    const {body:text,visual}=await writeStory(budgetedWriter(complete,env,s.member),env,instructions(data.style||'auto',data.topic),{notes,perspective:data.perspective});
     if(text==='SKIP'||/https?:\/\/|www\./i.test(text))return error('Could not draft this post. Try a specific topic or choose another post type.',422);
     const body=formatPost(text)+(url?'\n\nSource: '+url:'');
     if(body.length>2900)return error('Shorten the notes and try again.');
@@ -260,7 +327,10 @@ async function memberAction(env,s,action,data){
       .bind(data.id,s.id,data.version).first();
     return row?json({ok:true}):changed();
   }
-  if(action==='publish')return s.token?publish(env,s,data):error('Reconnect LinkedIn in Account before publishing.',403);
+  if(action==='publish'){
+    const connection=await savedMemberConnection(env,s.member);
+    return connection?publish(env,{...s,...connection},data):error('Connect LinkedIn in Account before publishing.',403);
+  }
   return error('Unknown action.',404);
 }
 
@@ -332,22 +402,39 @@ export async function beta(req,env,url){
       return redirect('failed');
     }
   }
-  const adminPage=path==='/beta/invites'||path==='/beta/members';
+  const adminPage=path==='/beta/invites'||path==='/beta/members'||path==='/beta/ai-requests';
   if(req.method==='GET'&&(adminPage||path==='/beta/tools.js')){
     if(!await owner(req,env)){
       return adminPage?Response.redirect(root,303):error('Not found.',404);
     }
     if(!adminPage)return env.ASSETS.fetch(req);
   }
-  if(req.method==='GET'&&(adminPage||['/beta','/beta/','/beta/privacy'].includes(path))){
+  if(req.method==='GET'&&(adminPage||['/login','/signup','/beta','/beta/','/beta/privacy'].includes(path))){
     const entry=adminPage?'/beta/tools.js':'/beta.js';
-    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · Private beta</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><link rel="stylesheet" href="/schedule.css"><script type="module" src="'+entry+'"></script></head><body><main id="app">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
+    const title=path==='/signup'?'Create an account · Studio':path==='/login'?'Member sign-in · Studio':'Studio';
+    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><link rel="stylesheet" href="/schedule.css"><script type="module" src="'+entry+'"></script></head><body><main id="app" data-public="'+(env.STUDIO_PUBLIC_SIGNUP==='true'?'true':'false')+'">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
   }
   if(req.method!=='POST'||req.headers.get('Origin')!==url.origin||req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
-  const action=path.slice(6),size=['publish','schedule-post'].includes(action)?750000:24000;
+  const action=path.slice(6),size=['publish','schedule-post'].includes(action)?750000:action==='resume-review'?42000:24000;
   if(Number(req.headers.get('Content-Length'))>size)return error('Request too large.',413);
-  const data=await req.json().catch(()=>null);
+  const input=req.body?.getReader();
+  if(!input)return error('Invalid request.');
+  const decoder=new TextDecoder();
+  let bytesRead=0,body='';
+  while(true){
+    const {done,value}=await input.read();
+    if(done)break;
+    bytesRead+=value.byteLength;
+    if(bytesRead>size){await input.cancel();return error('Request too large.',413)}
+    body+=decoder.decode(value,{stream:true});
+  }
+  let data;
+  try{data=JSON.parse(body+decoder.decode())}catch{return error('Invalid request.')}
   if(!data||typeof data!=='object'||Array.isArray(data))return error('Invalid request.');
+  if(action==='ai-manage'&&env.STUDIO_PUBLIC_SIGNUP==='true'){
+    if(!await owner(req,env))return error('Sign in to the owner workspace first.',401);
+    return manageAI(env,data);
+  }
   if(action==='invite'||action==='members'||action==='access'){
     if(!await owner(req,env))return error('Sign in to the owner workspace first.',401);
     if(action==='access')return manageAccess(env.DB,data);
@@ -359,12 +446,13 @@ export async function beta(req,env,url){
     return json({url:root+'#invite='+code});
   }
   if(action==='start')return start(req,env,data);
-  if(['email-request','email-verify'].includes(action))
-    return memberEmail(req,env,action,data,null,{hash,createSession:member=>emailSession(env,member)});
+  const handleEmail=env.STUDIO_PUBLIC_SIGNUP==='true'?publicEmail:memberEmail;
+  const helpers={hash,createSession:member=>emailSession(env,member),signup:(emailHash,profile)=>signup(env,emailHash,profile),rememberConnection:member=>rememberConnection(env,member)};
+  if(['email-request','email-verify'].includes(action))return handleEmail(req,env,action,data,null,helpers);
   const s=await session(req,env);
   if(!s)return error('Sign in to continue.',401);
   if(['email-bind-request','email-bind-verify'].includes(action))
-    return memberEmail(req,env,action,data,s,{hash,rememberConnection:member=>rememberConnection(env,member)});
+    return handleEmail(req,env,action,data,s,helpers);
   const result=await memberAction(env,s,action,data);
   if(result.ok&&action!=='disconnect'){
     const now=Date.now();

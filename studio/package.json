@@ -12,5 +12,11 @@
     "esbuild": "0.28.2",
     "lucide": "1.96.0",
     "playwright": "1.66.1"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "mammoth": "1.13.1",
+    "pdfjs-dist": "6.5.438",
+    "tesseract.js": "7.0.0"
   }
 }

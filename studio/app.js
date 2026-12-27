@@ -53,7 +53,7 @@ async function api(action,data){
   const res=await fetch('/api/'+action,data?{method:'POST',body:JSON.stringify(data),headers:{'Content-Type':'application/json'}}:{cache:'no-store'});
   const response=await res.json();
   if(!res.ok){
-    if(res.status===401&&action!=='verify'){session=false;plan=defaults(true);posts=[];editingPost=null;panel.close();document.querySelector('.planner')?.close();panel.replaceChildren();login()}
+    if(res.status===401&&action!=='verify'){session=false;plan=defaults(true);posts=[];editingPost=null;panel.close();document.querySelector('.planner')?.close();panel.replaceChildren();if(location.pathname!=='/admin/login')location.replace('/admin/login');else login()}
     throw new Error(response.error||'Request failed');
   }
   return response;
@@ -82,7 +82,7 @@ function graphic(){
 function login(code=false,message=''){
   session=false;
   app.innerHTML='<main class="signin"><aside>'+logo+'<div class="scene">'+graphic()+'</div><div class="intro"><h1>Publishing studio<span>.</span></h1><p>Plan, review and schedule your LinkedIn posts.</p></div></aside>'+
-  '<section><form id="login"><div class="mobileLogo">'+logo+'</div><span class="lock">'+icon(code?Mail:LockKeyhole,23)+'</span><h2>'+(code?'Check your inbox':'Sign in to Studio')+'</h2><p>'+(code?'If the address matches the owner account, an 8-digit code is on its way. It expires in 10 minutes.':'Enter your owner email to receive a one-time sign-in code.')+'</p>'+
+  '<section><form id="login"><div class="mobileLogo">'+logo+'</div><span class="lock">'+icon(code?Mail:LockKeyhole,23)+'</span><h2>'+(code?'Check your inbox':'Admin sign-in')+'</h2><p>'+(code?'If the address matches the owner account, an 8-digit code is on its way. It expires in 10 minutes.':'Enter your owner email to receive a one-time sign-in code.')+'</p>'+
   '<label for="credential">'+(code?'Verification code':'Email address')+'</label><input required id="credential" '+(code?'class="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" placeholder="00000000"':'type="email" autocomplete="email" placeholder="you@example.com"')+'><div class="error" id="loginError" role="alert">'+esc(message)+'</div>'+
   '<button class="primary wide" type="submit">'+(code?'Verify and sign in':'Send sign-in code')+icon(ArrowRight)+'</button>'+
   (code?button('back','Use another email or resend',ArrowLeft,'quiet wide'):'<small>'+icon(ShieldCheck,15)+' Private workspace · Owner access only</small>')+'</form></section></main>';
@@ -92,7 +92,7 @@ function login(code=false,message=''){
     const value=$('credential').value.trim();
     $('loginError').textContent='';
     try{
-      if(code){await api('verify',{code:value});await load()}
+      if(code){await api('verify',{code:value});location.replace('/admin')}
       else{await api('request',{email:value});login(true);$('credential').focus()}
     }catch(err){if($('loginError'))$('loginError').textContent=err.message}
     finally{b.disabled=false}
@@ -415,7 +415,7 @@ document.addEventListener('click',async e=>{
     }
     if(action==='back')login();
     if(action==='menu')document.querySelector('.shell').classList.toggle('showmenu');
-    if(action==='logout'){await api('logout',{});plan=defaults(true);posts=[];editingPost=null;panel.replaceChildren();login()}
+    if(action==='logout'){await api('logout',{});plan=defaults(true);posts=[];editingPost=null;panel.replaceChildren();location.replace('/admin/login')}
     if(action==='refresh'){await load();notify('Posts refreshed')}
     if(action==='view'){route=arg;render()}
     if(action==='prev'||action==='next'||action==='today'){
