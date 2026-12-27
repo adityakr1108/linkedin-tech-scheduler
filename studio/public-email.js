@@ -58,7 +58,8 @@ async function redis(env,...command){
   const stage='redis_'+command[0].toLowerCase();
   let response;
   try{
-    response=await fetch(env.UPSTASH_REDIS_REST_URL.trim(),{method:'POST',redirect:'error',
+    // Manual mode works on this compatibility date. The status check below rejects redirects.
+    response=await fetch(env.UPSTASH_REDIS_REST_URL.trim(),{method:'POST',redirect:'manual',
       headers:{authorization:'Bearer '+env.UPSTASH_REDIS_REST_TOKEN.trim(),'content-type':'application/json'},
       body:JSON.stringify(command),signal:AbortSignal.timeout(3500)});
   }catch(err){
@@ -166,7 +167,7 @@ export async function deliverOtp(batch,env){
       if(sealed){
         const {email,pin,binding}=await decrypt(env,id,sealed);
         const {subject,text,html}=memberOtpEmail(pin,binding);
-        const result=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',
+        const result=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'manual',
           signal:AbortSignal.timeout(8000),headers:{authorization:'Bearer '+env.STUDIO_OTP_RESEND_KEY.trim(),
             'content-type':'application/json','idempotency-key':'studio-otp/'+id},
           body:JSON.stringify({from:'Studio <'+env.STUDIO_OTP_FROM.trim()+'>',to:[email],subject,text,html})});
