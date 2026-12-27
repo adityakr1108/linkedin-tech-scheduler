@@ -425,3 +425,10 @@ dialog.member-composer[open]{display:flex;flex-direction:column;width:min(96vw,1
 .member-ai .member-research[hidden]{display:none}
 .member-ai .member-research input{width:16px;height:16px;margin:2px 0 0;accent-color:#ed542d;flex:none}
 .member-research small{font-weight:400;color:#62656b}
+.resume-score{padding:1rem 1.25rem;background:#fff1e9;border-radius:1rem}
+.resume-score strong{font-size:2.75rem;line-height:1.15}
+.resume-score p{margin:.35rem 0}
+.resume-breakdown{display:grid;gap:.4rem}
+.resume-breakdown div{display:flex;justify-content:space-between;gap:1rem}
+.resume-finding{padding:.9rem 0;border-top:1px solid #e6e1dc;overflow-wrap:anywhere}
+.resume-finding blockquote{margin:.5rem 0;padding:.5rem .8rem;background:#f6f4f1;border-left:3px solid #f36b48}

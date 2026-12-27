@@ -43,7 +43,7 @@ export async function publish(env,s,data){
   const saved=await db.prepare("UPDATE beta_posts SET status='sending',modified=? WHERE id=? AND member=? AND version=? AND status='draft' AND (mode='none')=? AND EXISTS (SELECT 1 FROM beta_sessions WHERE id=? AND member=? AND expires>?) RETURNING body")
     .bind(Date.now(),...args,Number(data.visual==='none'),s.id,s.member,Date.now()).first();
   if(!saved)return error('Refresh your calendar. This post has changed or is already being sent.',409);
-  const author='urn:li:person:'+s.member;
+  const author='urn:li:person:'+(s.subject||s.member);
   let status='draft',message='';
   try{
     const content={shareCommentary:{text:saved.body},shareMediaCategory:'NONE'};

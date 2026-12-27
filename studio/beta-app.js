@@ -11,14 +11,15 @@ const $=id=>document.getElementById(id);
 const app=$('app'), panel=$('panel'), notice=$('notice');
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const icon=parts=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+parts.map(([name,a])=>'<'+name+' '+Object.entries(a).map(([k,v])=>k+'="'+v+'"').join(' ')+'/>').join('')+'</svg>';
-const logo='<a class="brand" href="/beta"><img src="/mark.svg" width="30" alt="">Studio <small>Private beta</small></a>';
+const logo='<a class="brand" href="/beta"><img src="/mark.svg" width="30" alt="">Studio</a>';
 const btn=(id,label,glyph,cls='')=>'<button id="'+id+'" class="'+cls+'">'+(glyph?icon(glyph):'')+label+'</button>';
 const pretty=(day,format={weekday:'short',day:'numeric',month:'short'})=>new Date(day+'T12:00:00').toLocaleDateString('en-GB',format);
 const dateKey=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 const today=dateKey(new Date()),initials=()=>esc(user.split(/\s+/).slice(0,2).map(v=>v.charAt(0)).join('').toUpperCase());
 let month=today.slice(0,7),user='',tag='',posts=[],defaultType='custom',busy=false,timer;
 let memberView='calendar',listPage=0,listRequest=0,memberPlan;
-let emailReady=false,connected=false;
+let emailReady=false,connected=false,ai={status:'approved'};
+const publicStudio=app.dataset.public==='true';
 const route=location.pathname, incoming=new URLSearchParams(location.hash.slice(1)).get('invite')||'';
 const message=new URLSearchParams(location.search).get('notice');
 const inviteKey='studio-pending-invitation';
@@ -69,7 +70,7 @@ function memberFrame(content,view){
     '<a class="member-brand" href="/beta"><img src="/mark.svg" width="32" alt="">Studio</a>'+
     '<div class="member-channel"><span class="member-li">in</span><span>LinkedIn<small>Personal profile</small></span></div>'+
     '<h4>Workspace</h4><nav aria-label="Workspace">'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav>'+
-    '<h4>Tools</h4><nav aria-label="Tools"><button type="button" data-tool="write" class="member-nav">'+icon(Sparkles)+'AI writer</button>'+nav('tests')+
+    '<h4>Tools</h4><nav aria-label="Tools"><button type="button" data-tool="write" class="member-nav">'+icon(Sparkles)+'AI writer</button>'+(publicStudio?'<button type="button" data-tool="resume" class="member-nav">'+icon(ClipboardCheck)+'Resume review</button>':'')+nav('tests')+
     '<button type="button" data-tool="schedule" class="member-nav">'+icon(CalendarClock)+'Scheduler</button></nav></div>'+
     '<button class="member-profile" id="account"><b class="avatar">'+initials()+'</b><span>'+esc(user)+'<small>Member</small></span>'+icon(LogOut)+'</button></aside>'+
     '<button class="member-shade" aria-label="Close navigation"></button><main class="member-main">'+
@@ -85,11 +86,13 @@ function memberFrame(content,view){
   };
   for(const b of app.querySelectorAll('[data-tool]'))b.onclick=()=>{
     frame.classList.remove('menu-open');
-    if(b.dataset.tool==='schedule')openMemberSchedule();
+    if(b.dataset.tool==='resume')openResume();
+    else if(b.dataset.tool==='schedule')openMemberSchedule();
     else {startMemberWriter().catch(err=>note(err.message))}
   };
 }
 async function startMemberWriter(){
+  if(publicStudio&&ai.status!=='approved'){AIRequest();return}
   await startMemberPost(today.slice(0,7),true);
 }
 async function startMemberPost(startMonth,writer=false,custom=false){
@@ -102,6 +105,7 @@ async function startMemberPost(startMonth,writer=false,custom=false){
   note('Choose an available date on the calendar to write a draft.');
 }
 function openMemberSchedule(){
+  if(publicStudio&&ai.status!=='approved'&&memberPlan?.paused){AIRequest();return}
   openSchedule(memberPlan,false,async next=>{
     await call('schedule',{plan:next});
     note(next.paused?'Scheduler paused':'Schedule saved');
@@ -114,7 +118,7 @@ function privacy(){
     '<p>Aditya Kumar operates this private beta. By connecting, you agree to use it only for your own LinkedIn profile and content you have the right to share.</p>'+
     '<h2>When you sign in</h2><p>LinkedIn provides your member ID, display name and posting authorization on each sign-in. Studio uses your ID to keep your workspace separate. Your session lasts up to 12 hours. Studio encrypts the LinkedIn publishing token until it expires or you disconnect your workspace. Signing out ends your session. Expired tokens and codes are cleared hourly.</p>'+
     '<h2>Member directory</h2><p>To manage beta access, the owner can see your LinkedIn display name, join date, last sign-in, last Studio activity, session status and number of confirmed posts. Your name is stored separately in encrypted form and refreshed at sign-in. The directory retains the latest activity time and does not show your post text or tokens. Delete your workspace to remove this information.</p>'+
-    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, a keyed hash of your verified sign-in email, consent date, calendar text, post types, image choices and publishing status until you delete your account or the owner removes your membership. The owner can revoke access and end all sessions while keeping your workspace for later restoration. AI writing sends your post type, source notes and optional perspective to Cloudflare Workers AI. If it is unavailable, Studio may send those details to Groq to complete the request. The scheduler may also send your preferences, notes and recent openings to these providers to prepare private drafts even when signed out. Pause in Scheduler to stop future runs.</p>'+
+    '<h2>What stays in Studio</h2><p>Cloudflare hosts Studio and stores your membership, a keyed hash of your verified sign-in email, consent date, calendar text, post types, image choices and publishing status until you delete your account or the owner removes your membership. The owner can revoke access and end all sessions while keeping your workspace for later restoration. Approved members can use Workers AI to analyze extracted resume text and generate draft posts. We remove common contact details before a resume review. The original file is processed locally and is not stored by Studio. AI writing sends your post type, source notes and optional perspective to Workers AI. If it is unavailable, Studio may send those details to Groq to complete the request. The scheduler may also send your preferences, notes and recent openings to these providers to prepare private drafts even when signed out. Pause in Scheduler to stop future runs.</p>'+
     '<h2>When you publish</h2><p>Review and explicitly choose Schedule post or Publish now to share the selected text and graphic. Scheduled posts use your connected LinkedIn account at the time you choose. Saving a draft alone never publishes it.</p>'+
     '<h2>Leave the beta</h2><p>Choose Account → Delete workspace to remove your Studio data and sessions. You can also revoke access in LinkedIn settings. Deleting Studio data leaves posts already on LinkedIn in place. For access or deletion requests, contact <a href="mailto:contact@adityakr1108.tech">contact@adityakr1108.tech</a>.</p></article>');
 }
@@ -145,46 +149,50 @@ function authSubmit(id,fn){
 }
 const authError='<div id="authFeedback" class="auth-feedback" role="alert"></div>';
 function login(){
-  const hint={revoked:'Your Studio access has been revoked. Contact the owner to request access again.',invite:'Your invitation is missing, expired or already used. Ask the owner for a fresh private link.',token:'LinkedIn could not exchange the sign-in code. Try again.',permissions:'LinkedIn did not grant the required posting permission.',identity:'LinkedIn could not provide your profile identity.',failed:'Studio could not complete sign-in. Please try again.',expired:'Sign-in expired or was cancelled. Please try again.'}[message];
+  const hint={linked:'This LinkedIn account is already connected to another workspace. Sign in to that workspace or use a different LinkedIn account.',revoked:'Your Studio access has been revoked. Contact the owner to request access again.',invite:'Your invitation is missing, expired or already used. Ask the owner for a fresh private link.',token:'LinkedIn could not exchange the sign-in code. Try again.',permissions:'LinkedIn did not grant the required posting permission.',identity:'LinkedIn could not provide your profile identity.',failed:'Studio could not complete sign-in. Please try again.',expired:'Sign-in expired or was cancelled. Please try again.'}[message];
   if(invite||message){linkedinLogin(hint);return}
-  emailLogin();
+  emailLogin('',publicStudio&&route==='/signup');
 }
 function linkedinLogin(hint=''){
   authFrame('<div class="auth-overline">'+icon(LockKeyhole)+(invite?' PRIVATE INVITATION':' LINKEDIN CONNECTION')+'</div>'+
     '<h1>'+(invite?'Join Studio':'Connect with LinkedIn')+'<span>.</span></h1>'+
-    '<p class="auth-lead">'+(invite?'Your invitation is ready. Connect your LinkedIn profile to create your personal workspace.':'Use the LinkedIn account connected to your Studio workspace.')+'</p>'+
+    '<p class="auth-lead">'+(invite?'Your invitation is ready. Connect your LinkedIn profile to create your personal workspace.':(publicStudio?'Create an account or sign in with LinkedIn.':'Use the LinkedIn account connected to your Studio workspace.'))+'</p>'+
     '<form id="linkedinForm" class="auth-form"><div class="auth-disclosure">Studio uses your LinkedIn ID and posting permission. The owner can manage access and see your display name, sign-in and activity dates, session status and published post count.</div>'+
     '<label class="agree"><input id="consent" type="checkbox" required><span>I agree to the '+privacyLink+' and authorize Studio to use my LinkedIn account.</span></label>'+
     (hint?'<p class="auth-feedback" role="alert">'+esc(hint)+'</p>':'')+
     '<button type="submit" class="auth-primary">'+icon(ArrowRight)+' Continue with LinkedIn</button>'+authError+'</form>'+
     (!invite?'<button id="emailPath" class="auth-link">Sign in with email code '+icon(ArrowRight)+'</button>':'<p class="auth-help">This invitation can be used once.</p>'));
-  if($('emailPath'))$('emailPath').onclick=()=>emailLogin();
+  if($('emailPath'))$('emailPath').onclick=()=>emailLogin('',publicStudio&&route==='/signup');
   authSubmit('linkedinForm',async()=>{
     const result=await call('start',{invite,consent:true,notice:'directory-v1'});location.assign(result.url);
   });
 }
-function emailLogin(email=''){
+function emailLogin(email='',signup=false){
   authFrame('<div class="auth-overline">'+icon(LockKeyhole)+' MEMBER SIGN-IN</div>'+
-    '<h1>'+(email?'Check your inbox':'Welcome to Studio')+'<span>.</span></h1>'+
+    '<h1>'+(email?'Check your inbox':signup?'Create an account':'Welcome to Studio')+'<span>.</span></h1>'+
     '<p class="auth-lead">'+(email?'If this email is registered, a verification code has been sent. Enter it below to continue.':'Sign in to your personal workspace with a secure email code.')+'</p>'+
     '<form id="emailForm" class="auth-form">'+(email?
       '<label for="emailCode">Verification code</label><input id="emailCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" placeholder="00000000" required><small>Codes expire after 10 minutes.</small>':
-      '<label for="emailAddress">Email address</label><input id="emailAddress" type="email" autocomplete="email" placeholder="you@example.com" required><small>Use the email verified in your Studio account.</small>')+
+      '<label for="emailAddress">Email address</label><input id="emailAddress" type="email" autocomplete="email" placeholder="you@example.com" required><small>Use your email to get a verification code.</small>'+
+      (signup?'<label>Full name<input id="signupName" autocomplete="name" required maxlength="90"></label><label>Mobile number<input id="signupMobile" type="tel" autocomplete="tel" required maxlength="24"></label><label>Current role<input id="signupRole" autocomplete="organization-title" required maxlength="90"></label><label class="agree"><input id="signupConsent" type="checkbox" required><span>I agree to the '+privacyLink+'</span></label>':''))+
     '<button type="submit" class="auth-primary">'+icon(ArrowRight)+(email?' Sign in':' Send sign-in code')+'</button>'+authError+'</form>'+
     (email?'<button id="changeEmail" class="auth-link">'+icon(ChevronLeft)+' Use a different email</button>':
       '<div class="auth-divider"><span>or</span></div><button id="linkedinPath" class="auth-secondary"><b class="member-li">in</b> Continue with LinkedIn</button>'+
-      '<p class="auth-help">New to Studio? Open the private invitation sent by the owner.</p>'));
-  if($('changeEmail'))$('changeEmail').onclick=()=>emailLogin();
+      (publicStudio?'<a class="auth-link" href="'+(signup?'/login':'/signup')+'">'+(signup?'Already a member? Sign in':'New to Studio? Create an account')+'</a>':'<p class="auth-help">New to Studio? Open the private invitation sent by the owner.</p>')));
+  if($('changeEmail'))$('changeEmail').onclick=()=>emailLogin('',signup);
   if($('linkedinPath'))$('linkedinPath').onclick=()=>linkedinLogin();
   authSubmit('emailForm',async()=>{
     if(email){await call('email-verify',{code:$('emailCode').value.trim()});location.replace('/beta')}
-    else{await call('email-request',{email:$('emailAddress').value.trim()});emailLogin('sent')}
+    else{
+      const details=signup?{signup:{name:$('signupName').value,mobile:$('signupMobile').value,role:$('signupRole').value},consent:$('signupConsent').checked}:{};
+      await call('email-request',{email:$('emailAddress').value.trim(),...details});emailLogin('sent',signup);
+    }
   });
 }
 function invitations(){
   shell('<article class="paper narrow"><span class="eyebrow">OWNER TOOLS</span><h1>Invite a member<span>.</span></h1>'+
     '<p>Each link admits one LinkedIn account and expires in 24 hours. Share it privately with its intended recipient.</p>'+
-    btn('issue','Create invitation',Plus,'primary')+'<div id="link" hidden><label>Private invitation<input id="url" readonly></label>'+btn('copy','Copy link',Copy)+'</div></article>','<a href="/beta/members">Members</a> · <a href="/">Workspace</a>');
+    btn('issue','Create invitation',Plus,'primary')+'<div id="link" hidden><label>Private invitation<input id="url" readonly></label>'+btn('copy','Copy link',Copy)+'</div></article>','<a href="/beta/members">Members</a> · <a href="/admin">Workspace</a>');
   listen('issue',async()=>{const result=await call('invite');$('link').hidden=false;$('url').value=result.url});
   listen('copy',async()=>{await navigator.clipboard.writeText($('url').value);note('Invitation copied')});
 }
@@ -195,7 +203,7 @@ async function calendar(target=month){
   sessionStorage.removeItem(inviteKey);
   if(tag&&tag!==result.tag){location.reload();return}
   const plan=result.plan||defaults(false);
-  emailReady=!!result.emailReady;connected=!!result.connected;
+  emailReady=!!result.emailReady;connected=!!result.connected;ai=result.ai||{status:'approved'};
   memberPlan=plan;
   ({tag,posts,name:user,defaultType='custom'}=result);month=target;
   const start=new Date(month+'-01T12:00:00');
@@ -281,13 +289,13 @@ function account(){
   modal('Account','<h2>'+esc(user)+'</h2><p>LinkedIn personal profile · '+privacyLink+'</p>'+
     '<p>'+(emailReady?'Email sign-in is enabled.':'Verify an email to sign in with a code next time.')+'</p>'+
     btn('setupEmail',emailReady?'Change sign-in email':'Set up email sign-in',ArrowRight)+'<hr><p>'+(connected?'LinkedIn is connected for publishing.':'Reconnect LinkedIn to publish.')+'</p>'+
-    btn('reconnect','Reconnect LinkedIn',ArrowRight)+'<hr>'+btn('out','Sign out',LogOut)+'<hr><p>Deleting this workspace removes all drafts, calendar entries and sign-ins. Posts on LinkedIn stay public. You will need another invitation to rejoin.</p>'+btn('delete','Delete workspace',Trash2,'danger'));
+    btn('reconnect',connected?'Reconnect LinkedIn':'Connect LinkedIn',ArrowRight)+'<hr>'+btn('out','Sign out',LogOut)+'<hr><p>Deleting this workspace removes all drafts, calendar entries and sign-ins. Posts on LinkedIn stay public. You will need another invitation to rejoin.</p>'+btn('delete','Delete workspace',Trash2,'danger'));
   listen('setupEmail',emailSetup);
   listen('reconnect',async()=>{
-    const result=await call('start',{consent:true,notice:'directory-v1'});location.assign(result.url);
+    const result=await call('start',{consent:true,notice:'directory-v1',connect:publicStudio});location.assign(result.url);
   });
-  listen('out',async()=>{await call('logout');location.replace('/beta')});
-  listen('delete',async()=>{if(confirm('Permanently delete your Studio workspace and all saved posts?')){await call('disconnect',{confirm:true});location.replace('/beta')}});
+  listen('out',async()=>{await call('logout');location.replace('/login')});
+  listen('delete',async()=>{if(confirm('Permanently delete your Studio workspace and all saved posts?')){await call('disconnect',{confirm:true});location.replace('/login')}});
 }
 function emailSetup(){
   modal('Set up email sign-in','<p>Verify an email address to sign in to this workspace with a one-time code.</p>'+
@@ -333,6 +341,7 @@ function edit(day,writer=false,row=null,custom=false){
   $('body').addEventListener('input',()=>{visualPlan=null;draw()});
   $('kind').addEventListener('change',()=>{visualPlan=null;draw()});
   listen('write',async()=>{
+    if(publicStudio&&ai.status!=='approved'){note('Save your draft, then open AI writer from the sidebar to request access.');return}
     if($('body').value&&!confirm('Replace the editor text with a new draft?'))return;
     $('feedback').textContent='Writing…';
     const topic=$('kind').value,notes=$('notes').value,perspective=$('perspective').value,original=$('body').value;
@@ -360,7 +369,7 @@ function reviewPost(row){
     '<label>Publish time · '+pretty(row.day)+' · IST<input id="publishTime" type="time" value="'+time+'" required></label>'+
     '<p>Scheduling approves this exact text and graphic for the selected time. The recurring scheduler prepares drafts for review.</p><footer>'+btn('back','Edit draft')+
     (row.scheduled_at&&!row.schedule_error?btn('cancelScheduled','Cancel schedule'):'')+
-    btn('publish','Publish now',Send)+btn('schedulePost',row.scheduled_at?'Update schedule':'Schedule post',CalendarClock,'primary')+'</footer>');
+    (connected?btn('publish','Publish now',Send)+btn('schedulePost',row.scheduled_at?'Update schedule':'Schedule post',CalendarClock,'primary'):btn('connectBeforePublishing','Connect LinkedIn to publish',ArrowRight,'primary'))+'</footer>');
   const image=$('final');
   if(row.mode==='none')image.hidden=true;else drawVisual(image,row.body,row.topic,row.mode,user,readStory(row.visual_plan));
   listen('back',()=>edit(row.day,false,{...row,scheduled_at:null}));
@@ -368,6 +377,7 @@ function reviewPost(row){
     await call('unschedule',{id:row.id,version:row.version});
     panel.close();await calendar();note('Schedule cancelled. Draft kept.');
   });
+  if(!connected){listen('connectBeforePublishing',account);return}
   listen('schedulePost',async()=>{
     if(!$('publishTime').reportValidity())return;
     const selectedTime=$('publishTime').value,at=Date.parse(row.day+'T'+selectedTime+':00+05:30');
@@ -384,6 +394,90 @@ function reviewPost(row){
     panel.close();note(message);await calendar();
   });
 }
+function AIRequest(){
+  modal('AI access','<p id="feedback">Your calendar and manual posting remain available.</p>'+
+    (ai.status==='pending'?'<p>Your request is waiting for the owner.</p>':
+     ai.status==='suspended'?'<p>Your AI access is suspended. Contact the Studio owner.</p>':
+     '<label>How will you use AI in Studio?<textarea id="aiReason" rows="4" maxlength="500"></textarea></label>'+
+     '<footer>'+btn('sendAIRequest','Request AI access',ArrowRight,'primary')+'</footer>'));
+  if($('sendAIRequest'))listen('sendAIRequest',async()=>{
+    ai=await call('ai-request',{reason:$('aiReason').value});
+    AIRequest();
+  });
+}
+
+function openResume(){
+  if(ai.status!=='approved'){AIRequest();return}
+  modal('Resume review','<p>Get a score and concrete fixes for your target role. A review uses <strong>3 AI units</strong>.</p>'+
+    '<p>The original file stays in your browser. Studio sends extracted text to Workers AI after removing common contact details.</p>'+
+    '<label>Resume<input id="resumeFile" type="file" accept=".pdf,.docx"></label>'+
+    '<details><summary>Paste text instead</summary><label>Resume text<textarea id="resumeText" maxlength="9000" rows="5"></textarea></label></details>'+
+    '<label>Target role (optional)<input id="resumeTarget" maxlength="100" placeholder="Use the current role on my resume"></label>'+
+    '<label>Target seniority<select id="resumeLevel"><option value="">Infer from resume</option><option>Entry</option><option>Mid</option><option>Senior</option><option>Lead</option></select></label>'+
+    '<p id="feedback" role="status"></p><footer>'+btn('careerFacts','Approved career facts',ClipboardCheck)+btn('runResume','Review resume',Sparkles,'primary')+'</footer>');
+  listen('careerFacts',openCareerFacts);
+  listen('runResume',async()=>{
+    $('feedback').textContent='Reading your resume…';
+    const file=$('resumeFile').files[0],pasted=$('resumeText').value.trim();
+    const target=$('resumeTarget').value,level=$('resumeLevel').value;
+    const text=file?await (await import('/resume-parser.js')).extractResume(file):pasted;
+    if(text.length<120){note('Upload a resume or paste at least 120 characters.');return}
+    $('feedback').textContent='Reviewing the resume…';
+    const review=await call('resume-review',{text,target,level});
+    showResume(review);
+  });
+}
+
+function showResume(report){
+  modal('Resume review','<section class="resume-score"><strong>'+esc(report.score)+'/100</strong><p>'+
+    esc(report.targetRole)+' · '+esc(report.level)+'</p><small>Current role · '+esc(report.currentRole)+'</small></section>'+
+    '<p>Resume quality '+esc(report.quality)+'/50 · Role fit '+esc(report.fit)+'/50</p>'+
+    '<dl class="resume-breakdown">'+report.breakdown.map(r=>'<div><dt>'+esc(r.label)+'</dt><dd>'+esc(r.points)+'/'+esc(r.max)+'</dd></div>').join('')+'</dl>'+
+    '<h2>What to improve</h2>'+report.findings.map(f=>'<section class="resume-finding"><h3>'+esc(f.heading)+'</h3>'+
+      (f.quote?'<blockquote>'+esc(f.quote)+'</blockquote>':'')+'<p>'+esc(f.issue)+'</p><p><strong>Why it matters</strong> '+esc(f.why)+
+      '</p><p><strong>How to fix it</strong> '+esc(f.fix)+'</p>'+
+      (f.rewrite?'<p><strong>Suggested rewrite</strong> '+esc(f.rewrite)+'</p>':'')+'</section>').join('')+
+    '<footer>'+btn('reviewAgain','Review another resume',ArrowRight)+btn('careerFacts','Approved career facts',ClipboardCheck,'primary')+'</footer>');
+  listen('reviewAgain',openResume);listen('careerFacts',openCareerFacts);
+}
+
+async function openCareerFacts(){
+  const {facts}=await call('career-facts');
+  modal('Approved career facts','<p>Save a fact in wording you are comfortable sharing publicly. Then choose Approved career facts as a scheduler source.</p>'+
+    facts.map((fact,i)=>'<div class="resume-finding"><p>'+esc(fact.body)+'</p>'+btn('removeFact'+i,'Remove',Trash2)+'</div>').join('')+
+    '<label>Public-ready fact<textarea id="newFact" rows="4" maxlength="650"></textarea></label>'+
+    '<label class="agree"><input id="factMilestone" type="checkbox"> This is a confirmed milestone I can announce</label>'+
+    '<label class="agree"><input id="factApproved" type="checkbox"> Approve this wording for private post drafts</label>'+
+    '<p id="feedback" role="status"></p><footer>'+btn('saveFact','Save fact',Check,'primary')+'</footer>');
+  facts.forEach((fact,i)=>listen('removeFact'+i,async()=>{
+    if(!confirm('Remove this fact from future drafts and unschedule any pending post that used it? Saved text stays in your drafts.'))return;
+    await call('career-facts',{remove:fact.id});await openCareerFacts();
+  }));
+  listen('saveFact',async()=>{
+    await call('career-facts',{body:$('newFact').value,milestone:$('factMilestone').checked,approved:$('factApproved').checked});
+    await openCareerFacts();
+  });
+}
+
+async function ownerAI(page=0){
+  const {requests}=await call('ai-manage',{page});
+  shell('<article class="paper wrap directory"><h1>AI access requests</h1><p>AI approval is separate from manual posting.</p>'+
+    (requests.length?requests.map((r,i)=>'<section class="resume-finding"><h2>Member #'+esc(r.number)+' · '+esc(r.status)+'</h2><p>'+esc(r.reason)+'</p>'+
+    '<label>Monthly allowance<input id="allowance'+i+'" type="number" min="1" max="500" value="'+esc(r.allowance||20)+'"></label>'+
+    '<footer>'+btn('approveAI'+i,'Approve / update',Check,'primary')+btn('declineAI'+i,'Decline')+btn('suspendAI'+i,'Suspend')+'</footer></section>').join(''):'<p>No requests.</p>')+
+    '<footer>'+btn('aiPrevious','Previous page',ChevronLeft)+btn('aiNext','Next page',ChevronRight)+'</footer></article>','<a href="/beta/members">Members</a>');
+  $('aiPrevious').disabled=page===0;$('aiNext').disabled=requests.length<50;
+  listen('aiPrevious',()=>ownerAI(page-1));listen('aiNext',()=>ownerAI(page+1));
+  requests.forEach((r,i)=>{
+    for(const [prefix,value] of [['approveAI','approved'],['declineAI','declined'],['suspendAI','suspended']]){
+      listen(prefix+i,async()=>{
+        await call('ai-manage',{member:r.member,status:value,updated:r.updated,allowance:value==='approved'?Number($('allowance'+i).value):0});
+        await ownerAI(page);note('AI access updated');
+      });
+    }
+  });
+}
+
 function manageMember(m,page,last,removing=false){
   const operation=removing?'remove':m.revokedAt?'restore':'revoke';
   const label={remove:'Remove member',restore:'Restore access',revoke:'Revoke access'}[operation];
@@ -412,11 +506,11 @@ function manageMember(m,page,last,removing=false){
   });
 }
 async function directory(page=0){
-  const tools='<a href="/">Owner workspace</a>';
+  const tools='<a href="/admin">Owner workspace</a>';
   let result;
   try{result=await call('members',{page})}
   catch(err){
-    shell('<article class="paper narrow"><h1>Members<span>.</span></h1><p>'+esc(err.message)+'</p><p><a href="/">Open the owner workspace</a></p></article>',tools);
+    shell('<article class="paper narrow"><h1>Members<span>.</span></h1><p>'+esc(err.message)+'</p><p><a href="/admin/login">Open the owner workspace</a></p></article>',tools);
     return;
   }
   const {total,signedIn,invitations,revoked=0,members,size}=result;
@@ -428,7 +522,7 @@ async function directory(page=0){
     cell('Joined',time(m.joined))+cell('Last sign-in',time(m.lastLogin))+cell('Last activity',time(m.lastSeen))+
     cell('Published',m.published)+cell('Access','<button class="manage" id="manage-'+m.number+'" aria-label="Manage access for '+esc(m.name)+'">Manage</button>')+'</tr>').join('');
   shell('<section class="wrap directory"><div class="bar"><div><h1>Members<span>.</span></h1><p>Private beta · All times in India Standard Time</p></div><nav>'+
-    btn('reload','Refresh')+'<a class="invite" href="/beta/invites">'+icon(Plus)+' Invite a member</a></nav></div>'+
+    btn('reload','Refresh')+(publicStudio?'<a href="/beta/ai-requests">AI access requests</a> ':'')+'<a class="invite" href="/beta/invites">'+icon(Plus)+' Invite a member</a></nav></div>'+
     '<div class="stats">'+stat('Members',total)+stat('Signed in',signedIn)+stat('Access revoked',revoked)+stat('Open invitations',invitations)+'</div>'+
     '<section class="paper">'+(rows?'<table><thead><tr><th>Member</th><th>Status</th><th>Joined</th><th>Last sign-in</th><th>Last activity</th><th>Published</th><th>Access</th></tr></thead><tbody>'+rows+'</tbody></table>':
       '<div class="empty">'+icon(LockKeyhole)+'<strong>No members have joined yet</strong><p>Members appear here after they sign in with LinkedIn using an invitation.</p></div>')+'</section>'+
@@ -444,8 +538,12 @@ async function directory(page=0){
 if(__OWNER_TOOLS__){
   if(route==='/beta/members')directory();
   else if(route==='/beta/invites')invitations();
+  else if(route==='/beta/ai-requests')ownerAI().catch(err=>note(err.message));
   // Clear sensitive content before a page can enter the browser's back/forward cache.
   window.addEventListener('pagehide',()=>{app.replaceChildren();panel.replaceChildren();notice.replaceChildren()});
 }
 else if(route==='/beta/privacy')privacy();
-else calendar().catch(err=>err.status===401?login():note(err.message));
+else calendar().then(()=>{
+  if(route==='/login'||route==='/signup'){location.replace('/beta');return}
+  if(message==='linked')note('That LinkedIn account is already linked to another Studio workspace.');
+}).catch(err=>err.status===401?login():note(err.message));

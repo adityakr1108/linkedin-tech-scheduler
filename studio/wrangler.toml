@@ -38,3 +38,17 @@ binding = "AI"
 
 [[send_email]]
 name = "MAIL"
+
+[vars]
+STUDIO_PUBLIC_SIGNUP = "true"
+STUDIO_AI_MONTHLY_LIMIT = "500"
+
+[[queues.producers]]
+binding = "OTP_QUEUE"
+queue = "studio-email-otp"
+
+[[queues.consumers]]
+queue = "studio-email-otp"
+max_batch_size = 5
+max_batch_timeout = 1
+max_retries = 4

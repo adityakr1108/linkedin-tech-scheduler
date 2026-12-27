@@ -1,5 +1,6 @@
 import {complete} from './writer.js';
 import {beta,cleanBeta} from './beta.js';
+import {deliverOtp} from './public-email.js';
 import {readPlan,savePlan} from './schedule-store.js';
 import {defaults,publishAt,draftMinutes} from './plan.js';
 import {draftMembers} from './member-scheduler.js';
@@ -123,9 +124,21 @@ export async function content(env,action,data){
 async function handle(req,env){
   const url=new URL(req.url);
   if(url.origin!==ORIGIN)return error('Unknown host',404);
-  if(url.pathname==='/beta'||url.pathname.startsWith('/beta/')){
+  if(req.method==='GET'||req.method==='HEAD'){
+    const path=url.pathname;
+    if(path==='/'||path==='/index.html')return Response.redirect(new URL('/login',url),302);
+    if(['/login/','/signup/','/admin/','/admin/login/'].includes(path))
+      return Response.redirect(new URL(path.slice(0,-1),url),302);
+    if(path==='/admin'||path==='/admin/login'){
+      const signedIn=Boolean(await owner(req,env));
+      const destination=signedIn?'/admin':'/admin/login';
+      if(path!==destination)return Response.redirect(new URL(destination,url),302);
+      return env.ASSETS.fetch(new Request(new URL('/',url),{method:req.method}));
+    }
+  }
+  if(['/login','/signup','/beta'].includes(url.pathname)||url.pathname.startsWith('/beta/')){
     const result=await beta(req,env,url);
-    if(result.ok&&['/beta/schedule-post','/beta/unschedule','/beta/save','/beta/remove'].includes(url.pathname)){
+    if(result.ok&&['/beta/schedule-post','/beta/unschedule','/beta/save','/beta/remove','/beta/career-facts'].includes(url.pathname)){
       try{await refreshOwnerClock(env)}catch{console.error('studio_member_clock_refresh_failed')}
     }
     return result;
@@ -150,6 +163,7 @@ async function handle(req,env){
   return result;
 }
 export default {
+  queue:deliverOtp,
   async scheduled(event,env){
     if(event.cron==='30 * * * *'){
       await cleanBeta(env.DB);
@@ -163,6 +177,8 @@ export default {
     catch {result=error('Unable to complete this request. Refresh to check the latest status.',503)}
     const response=new Response(result.body,result);
     for(const [key,value] of Object.entries(security))response.headers.set(key,value);
+    if(new URL(req.url).pathname==='/ocr/worker.min.js')
+      response.headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
     return response;
   }
 };

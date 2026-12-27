@@ -37,7 +37,7 @@ function setup(t){
   }
   const request=async()=> (await call('request',{email:env.STUDIO_OWNER})).cookie;
   const signIn=async()=>{const token=await request();return call('verify',{code},token)};
-  return {call,request,signIn,code:()=>code,sql,advance:n=>{now+=n}};
+  return {env,call,request,signIn,code:()=>code,sql,advance:n=>{now+=n}};
 }
 test('owner times are in IST, can cross UTC midnight and keep saved deadlines',async t=>{
   const x=setup(t),{cookie}=await x.signIn();
@@ -158,4 +158,31 @@ test('custom dates preserve a single approved visual and a move invalidates appr
   assert.equal(moved.state,'pending');
   assert.equal(moved.day,'2027-01-02');
   assert.equal((await call('approve',{...ref,visual})).code,409);
+});
+
+test('public member routes and the owner admin routes use separate entry points',async t=>{
+  const {env,signIn}=setup(t);
+  env.STUDIO_PUBLIC_SIGNUP='true';
+  env.ASSETS={fetch(req){
+    assert.equal(new URL(req.url).pathname,'/');
+    return new Response(readFileSync('index.html','utf8'),{headers:{'Content-Type':'text/html'}});
+  }};
+  const origin='https://studio.adityakr1108.tech';
+  const visit=(path,cookie='')=>worker.fetch(new Request(origin+path,{headers:{Cookie:cookie}}),env);
+  const root=await visit('/');
+  assert.equal(root.status,302);
+  assert.equal(root.headers.get('Location'),origin+'/login');
+  for(const path of ['/login','/signup']){
+    const response=await visit(path);
+    assert.equal(response.status,200);
+    const html=await response.text();
+    assert.match(html,/src="\/beta\.js"/);
+    assert.doesNotMatch(html,/src="\/studio\.js"/);
+  }
+  assert.equal((await visit('/admin')).headers.get('Location'),origin+'/admin/login');
+  assert.equal((await visit('/admin','__Host-beta-session='+'a'.repeat(64))).headers.get('Location'),origin+'/admin/login');
+  assert.match(await (await visit('/admin/login')).text(),/src="\/studio\.js"/);
+  const {cookie}=await signIn();
+  assert.equal((await visit('/admin/login',cookie)).headers.get('Location'),origin+'/admin');
+  assert.match(await (await visit('/admin',cookie)).text(),/src="\/studio\.js"/);
 });

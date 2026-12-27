@@ -28,7 +28,7 @@ export function openSchedule(plan,owner,save){
       <div class="plan-grid plan-labels"><span>Day</span><span>Post type</span><span>Source</span></div>
       ${order.map(i=>`<div class="plan-grid plan-row"><label><input type="checkbox" value="${i}">${weekdays[i].slice(0,3)}</label>
         <select aria-label="${weekdays[i]} post type">${typeOptions()}</select>
-        <select aria-label="${weekdays[i]} source">${options(contexts)}</select></div>`).join('')}
+        <select aria-label="${weekdays[i]} source">${options(owner?Object.fromEntries(Object.entries(contexts).filter(([key])=>key!=='career')):contexts)}</select></div>`).join('')}
       <p>Studio skips dates that already have a post. Missed drafts won’t run later.</p>
       <label id="plan-source">Source notes for all “My own notes” days<textarea id="plan-notes" rows="4" maxlength="2000" placeholder="Add at least 20 characters of facts, examples or project details."></textarea></label>
       <h3>Draft preferences</h3>
