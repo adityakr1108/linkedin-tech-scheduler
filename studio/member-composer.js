@@ -4,10 +4,16 @@ import {typeOptions} from './post-types.js';
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const icon=parts=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+parts.map(([tag,a])=>'<'+tag+' '+Object.entries(a).map(([k,v])=>k+'="'+v+'"').join(' ')+'/>').join('')+'</svg>';
 const button=(id,label,glyph,cls='')=>'<button type="button" id="'+id+'" class="'+cls+'" aria-label="'+label+'">'+icon(glyph)+(cls.includes('square')?'':label)+'</button>';
+const templates=[
+  ['Technical lesson','auto',['What I learned','The problem','What I tried and why','What I would do differently']],
+  ['Project launch','cover',['What I built','Who it helps','One implementation detail','Link or next step']],
+  ['Progress update','none',['What changed','Why it matters','What I am working on next']]
+];
 export function composeMarkup(row,day,user,initials,writer){
   return '<div class="member-split"><div class="member-formside">'+
     '<div class="member-schedule"><label>Post date<input id="date" type="date" value="'+day+'"></label><label>Post type<select id="kind">'+typeOptions()+'</select></label></div>'+
-    '<label class="member-art">Attachment<select id="mode"><option value="auto">Auto · diagram or cover</option><option value="cover">Headline cover</option><option value="none">Text only</option></select></label>'+
+    '<label>Post template<select id="postTemplate"><option value="">Choose a template</option>'+templates.map(([label],index)=>'<option value="'+index+'">'+label+'</option>').join('')+'</select></label>'+
+    '<label class="member-art">Image layout<select id="mode"><option value="auto">Auto · diagram or cover</option><option value="cover">Headline cover</option><option value="none">Text only</option></select></label>'+
     '<div class="member-editor-heading"><label for="body">Post text</label>'+button('toggleAI','AI writer',Sparkles,'member-quiet')+'</div>'+
     '<section id="memberAI" class="member-ai" '+(writer?'':'hidden')+'><div class="member-editor-heading"><label for="notes">Topic &amp; source notes</label>'+button('collapseAI','Collapse AI writer',ChevronUp,'member-square')+'</div>'+
     '<label id="researchOption" class="member-research" hidden><input id="research" type="checkbox" checked><span>Research recent tech news<small>Search GitHub and Cloudflare announcements and attach the source.</small></span></label>'+
@@ -40,6 +46,15 @@ export function setupComposer(panel,draw){
   $('toggleAI').onclick=()=>{$('memberAI').hidden=!$('memberAI').hidden;if(!$('memberAI').hidden)$('notes').focus()};
   $('collapseAI').onclick=()=>{$('memberAI').hidden=true;$('toggleAI').focus()};
   $('format').onclick=()=>set(formatPost(body.value));
+  $('postTemplate').onchange=event=>{
+    const value=event.target.value;
+    event.target.value='';
+    if(!value||(body.value.trim()&&!confirm('Replace the current text with the template?')))return;
+    const [,mode,sections]=templates[Number(value)];
+    $('mode').value=mode;
+    set(sections.map(section=>'['+section+']').join('\n\n'));
+    body.focus();
+  };
   const insert=(prefix,numbered=false)=>{
     const a=body.selectionStart,b=body.selectionEnd,sel=body.value.slice(a,b);
     const lines=(sel||'').split('\n').map((line,i)=>(numbered?(i+1)+'. ':prefix)+line).join('\n');

@@ -111,6 +111,51 @@ footer .danger{margin-right:auto}
   .accessActions button{flex-grow:1}
 }
 .directory-help{font-size:13px;margin-top:19px}
+.admin-area{padding-top:24px}
+.owner-back,.admin-tabs a{display:inline-flex;align-items:center;gap:8px;color:var(--ink);text-decoration:none;font-weight:650}
+.owner-back:hover,.admin-tabs a:hover{color:#963820}
+.admin-tabs{width:fit-content;padding:4px;background:#ebe8e4;border-radius:12px}
+.admin-tabs a{padding:8px 13px;border-radius:8px;font-size:14px}
+.admin-tabs [aria-current=page]{background:#fff;box-shadow:0 1px 4px #211a1718}
+.admin-heading{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:26px 0 24px}
+.admin-heading h1{margin:0;font-size:clamp(30px,4vw,46px);line-height:1.12}
+.admin-heading p{margin:8px 0 0}
+.admin-actions,.admin-request-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.admin-table{overflow:hidden}
+.admin-table-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:18px 16px;border-bottom:1px solid var(--edge)}
+.admin-table-heading h2,.admin-person h2{font-size:16px;margin:0}
+.admin-table tbody tr:last-child>*{border-bottom:0}
+.admin-person{display:flex;align-items:center;gap:10px;min-width:0;overflow-wrap:anywhere}
+.admin-person small{display:block;margin-top:2px}
+.admin-avatar{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;background:#fff0e9;color:#8f3823;font-size:12px;font-weight:750}
+.admin-list-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.admin-filters{display:flex;gap:6px;flex-wrap:wrap}
+.admin-filters button{padding:6px 10px;gap:6px}
+.admin-filters button[aria-pressed=true]{background:#211d1b;border-color:#211d1b;color:#fff}
+.admin-filters button span{font-size:12px;opacity:.85}
+.admin-requests{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.admin-request{display:flex;flex-direction:column;gap:14px;padding:18px;background:#fff;border:1px solid var(--edge);border-radius:14px}
+.admin-request-head,.admin-request-meta{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.admin-request-meta{flex-wrap:wrap;color:var(--grey);font-size:12px}
+.admin-reason{flex:1;background:#f7f6f4;border-radius:9px;padding:11px 13px}
+.admin-reason p{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.admin-request-actions{justify-content:flex-end;border-top:1px solid var(--edge);padding-top:12px}
+.ai-pending{background:#fff0d4;color:#795012}
+.ai-approved{background:#def7e9;color:#13633c}
+.ai-declined,.ai-suspended{background:#ffebe6;color:#952c22}
+.admin-pagination{justify-content:center;margin-top:20px}
+.admin-budget{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;border:1px solid var(--edge);background:#fff;padding:13px 16px;border-radius:10px;margin-bottom:16px}
+.admin-budget span{color:var(--grey)}
+.profile-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.profile-stats div{display:grid;background:#f7f6f4;border-radius:8px;padding:10px}
+.profile-stats strong{font-size:20px}
+.profile-activity{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px;margin-top:14px}
+.profile-activity span{aspect-ratio:1;background:#e8e6e3;border-radius:3px}
+.profile-activity .active{background:#b6482d}
+@media(max-width:760px){
+  .admin-heading{align-items:start;flex-direction:column}
+  .admin-requests{grid-template-columns:minmax(0,1fr)}
+}
 @media(max-width:950px){
   .directory table,.directory tbody,.directory tr,.directory th{display:block}
   .directory tbody th{max-width:none}.directory thead{display:none}
@@ -432,3 +477,60 @@ dialog.member-composer[open]{display:flex;flex-direction:column;width:min(96vw,1
 .resume-breakdown div{display:flex;justify-content:space-between;gap:1rem}
 .resume-finding{padding:.9rem 0;border-top:1px solid #e6e1dc;overflow-wrap:anywhere}
 .resume-finding blockquote{margin:.5rem 0;padding:.5rem .8rem;background:#f6f4f1;border-left:3px solid #f36b48}
+.resume-report{display:grid;gap:19px}
+.resume-report h3,.resume-report h4{margin:0 0 6px;font-size:inherit}
+.resume-report h3{font-size:18px}
+.resume-report p{margin:5px 0;overflow-wrap:anywhere}
+.resume-report .resume-score{display:flex;flex-wrap:wrap;justify-content:space-between;gap:14px;align-items:center}
+.resume-score-split{display:grid;gap:6px;font-size:13px}
+.resume-score-split span{display:flex;gap:10px;justify-content:space-between}
+.resume-finding-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.resume-priority{display:inline-block;border-radius:20px;padding:3px 8px;background:#f1f1f4;color:#40414a;font-size:11px;font-weight:750;text-transform:capitalize}
+.resume-priority.priority-high{background:#ffebe6;color:#862e22}
+.resume-priority.priority-medium{background:#fff0d4;color:#684611}
+.resume-rewrite{background:#f7f6f4;border:1px solid #e6e1dc;border-radius:8px;padding:8px 11px;margin-top:9px}
+.resume-method{color:var(--grey);font-size:13px}
+.resume-categories{margin-top:9px}
+.resume-category{border-bottom:1px solid #e6e1dc;padding:7px 5px}
+.resume-category summary{display:flex;width:100%;justify-content:space-between;gap:8px;text-align:left}
+.resume-category blockquote{margin:7px 0;padding:7px 10px;background:#f6f4f1;border-left:3px solid #f36b48;overflow-wrap:anywhere}
+.resume-intake{width:min(94vw,660px)}
+.resume-start{display:grid;gap:14px}
+.resume-start p,.resume-start details{margin:0}
+.resume-start label{margin:0}
+.resume-upload{display:grid;gap:7px;padding:14px;border:1px dashed #cdbfb6;border-radius:12px;background:#faf8f6}
+.resume-upload input{margin:0}
+.resume-target-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.resume-target-fields small{font-weight:500}
+.resume-start footer{margin:0}
+dialog.resume-workbench[open]{display:flex;flex-direction:column;width:min(96vw,1220px);height:min(91dvh,850px);max-height:94dvh;padding:0;overflow:hidden}
+.resume-workbench .toolbar{padding:14px clamp(15px,3vw,26px);margin:0;flex:none}
+.resume-workspace{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);min-height:0;flex:1}
+.resume-workspace .resume-report{overflow:auto;display:block;padding:18px clamp(14px,2vw,24px);scrollbar-gutter:stable}
+.resume-workspace .resume-summary{margin:12px 0 19px}
+.resume-priorities{display:grid;gap:10px}
+.resume-workspace .resume-finding{background:white;border:1px solid var(--edge);border-radius:12px;padding:12px}
+.resume-workspace .resume-finding h4{font-size:16px;margin-bottom:0}
+.resume-workspace .resume-finding p{margin:7px 0}
+.resume-workspace .resume-evidence{background:#fff5e7;padding:8px 10px;margin-block:9px;border-radius:7px}
+.resume-workspace .resume-evidence>strong{font-size:12px;color:#773f10}
+.resume-workspace .resume-evidence blockquote{background:transparent;margin:3px 0 0;padding:0 0 0 8px;border-color:#d86b35}
+.resume-finding-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.resume-finding-actions button{padding:6px 9px;font-size:13px}
+.resume-support{border-top:1px solid var(--edge);padding-top:9px;margin-top:13px}
+.resume-support>summary{justify-content:flex-start}
+.resume-edit-pane{min-height:0;min-width:0;background:#f8f6f3;border-left:1px solid var(--edge);padding:18px clamp(14px,2vw,24px);display:flex;flex-direction:column;gap:9px;overflow:auto}
+.resume-edit-pane h3,.resume-edit-pane p,.resume-edit-pane footer{margin:0}
+.resume-edit-pane>p{color:var(--grey);font-size:13px}
+.resume-edit-pane textarea{min-height:200px;flex:1;resize:none;line-height:1.5;margin:0;background:#fff}
+.resume-edit-pane textarea::selection{background:#ffd295;color:#191512}
+.resume-edit-pane footer{flex-wrap:wrap}
+.resume-workbench>#feedback:not(:empty){margin:0;border-top:1px solid var(--edge);padding:9px 18px;flex:none}
+@media(max-width:720px){
+  dialog.resume-workbench[open]{width:100%;max-width:100%;height:100dvh;max-height:100dvh;border-radius:0;overflow:auto}
+  .resume-workspace{display:block;flex:none}
+  .resume-workspace .resume-report,.resume-edit-pane{overflow:visible}
+  .resume-edit-pane{border-left:0;border-top:1px solid var(--edge)}
+  .resume-edit-pane textarea{flex:auto;min-height:320px}
+}
+@media(max-width:430px){.resume-target-fields{grid-template-columns:1fr}}

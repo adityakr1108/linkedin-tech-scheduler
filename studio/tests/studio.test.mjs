@@ -22,8 +22,47 @@ function setup(t){
     }}}
     return {...bind(),bind};
   }
+  const store=new Map(),queue=[];
+  const entry=key=>{
+    const value=store.get(key);
+    return value?.expires>now?value.data:null;
+  };
+  const put=(key,data,seconds=600)=>store.set(key,{data,expires:now+1000*seconds});
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(url==='https://api.resend.com/emails'){
+      const mail=JSON.parse(options.body);
+      assert.deepEqual(mail.to,[env.STUDIO_OWNER]);
+      assert.equal(mail.subject,'Your Studio admin sign-in code');
+      code=mail.text.match(/Verification code: (\d{8})/)[1];
+      return Response.json({id:'test-mail'});
+    }
+    assert.equal(url,'https://redis.example.test');
+    const [command,...args]=JSON.parse(options.body);
+    let result;
+    if(command==='SET'){
+      result=entry(args[0])?null:'OK';
+      if(result)put(args[0],args[1],args[4]);
+    }else if(command==='GET')result=entry(args[0]);
+    else if(command==='DEL'){for(const key of args)store.delete(key);result=1}
+    else{
+      assert.equal(command,'EVAL');
+      const [script,,codeKey,mailKey,...values]=args;
+      if(script.includes('ARGV[3]')){
+        const record=JSON.parse(entry(codeKey)||'null');
+        result=null;
+        if(record&&record.purpose===values[0]){
+          if(record.secret===values[1])result=JSON.stringify(record);
+          if(result||++record.attempts>=5){store.delete(codeKey);store.delete(mailKey)}
+          else store.get(codeKey).data=JSON.stringify(record);
+        }
+      }else{put(codeKey,values[0]);put(mailKey,values[1]);result=1}
+    }
+    return Response.json({result});
+  });
   const env={DB:{prepare,batch:stmts=>stmts.map(s=>s.batch())},STUDIO_MEMBER:'owner',STUDIO_OWNER:'private@example.org',
-    MAIL:{async send(msg){assert.equal(msg.to,env.STUDIO_OWNER);code=msg.text.match(/\b\d{8}\b/)[0]}},
+    BETA_SESSION_KEY:btoa('a'.repeat(32)),UPSTASH_REDIS_REST_URL:'https://redis.example.test',
+    UPSTASH_REDIS_REST_TOKEN:'test-token',STUDIO_OTP_RESEND_KEY:'test-resend-key',STUDIO_OTP_FROM:'otp@example.test',
+    OTP_QUEUE:{async send(value){queue.push(value)}},
     AI:{run:async(model,request)=>{
       assert.equal(model,'@cf/openai/gpt-oss-120b');
       return {response:request.messages[0].content.includes('PASS')?'PASS':'Generated draft for review'};
@@ -35,7 +74,13 @@ function setup(t){
     const cookies=response.headers.getSetCookie();
     return {code:response.status,cookie:cookies[0]?.split(';')[0],cookies,data:await response.json()};
   }
-  const request=async()=> (await call('request',{email:env.STUDIO_OWNER})).cookie;
+  const request=async()=>{
+    const response=await call('request',{email:env.STUDIO_OWNER});
+    assert.equal(response.code,200);
+    assert.equal(queue.length,1);
+    await worker.queue({messages:[{body:queue.shift(),ack(){},retry(){assert.fail('Unexpected retry')}}]},env);
+    return response.cookie;
+  };
   const signIn=async()=>{const token=await request();return call('verify',{code},token)};
   return {env,call,request,signIn,code:()=>code,sql,advance:n=>{now+=n}};
 }
@@ -164,14 +209,15 @@ test('public member routes and the owner admin routes use separate entry points'
   const {env,signIn}=setup(t);
   env.STUDIO_PUBLIC_SIGNUP='true';
   env.ASSETS={fetch(req){
-    assert.equal(new URL(req.url).pathname,'/');
-    return new Response(readFileSync('index.html','utf8'),{headers:{'Content-Type':'text/html'}});
+    const path=new URL(req.url).pathname;
+    assert.ok(['/','/home'].includes(path));
+    return new Response(readFileSync(path==='/home'?'home.html':'index.html','utf8'),{headers:{'Content-Type':'text/html'}});
   }};
   const origin='https://studio.adityakr1108.tech';
   const visit=(path,cookie='')=>worker.fetch(new Request(origin+path,{headers:{Cookie:cookie}}),env);
   const root=await visit('/');
-  assert.equal(root.status,302);
-  assert.equal(root.headers.get('Location'),origin+'/login');
+  assert.equal(root.status,200);
+  assert.match(await root.text(),/From a rough idea to a published post/);
   for(const path of ['/login','/signup']){
     const response=await visit(path);
     assert.equal(response.status,200);

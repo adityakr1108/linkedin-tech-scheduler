@@ -1,3 +1,4 @@
+import {directoryName} from './directory-name.js';
 import {owner,allow,random,error,json} from './auth.js';
 import {publish} from './beta-publish.js';
 import {validVisual} from './visual.js';
@@ -7,6 +8,7 @@ import {validType} from './post-types.js';
 import {memberEmail} from './member-email.js';
 import {publicEmail} from './public-email.js';
 import {aiStatus,requestAI,manageAI,budgetedWriter} from './ai-access.js';
+import {memberProfile,recordActivity} from './member-profile.js';
 import {reviewResume,careerFacts} from './resume-review.js';
 import {fetchNews,chooseNews} from './news.js';
 import {writeStory,readStory} from './story.js';
@@ -236,6 +238,7 @@ async function memberAction(env,s,action,data){
     return json({name:s.name,tag:s.tag,posts:results,plan:await readPlan(db,s.member,false),defaultType:recent?.topic||'custom',emailReady,connected:!!s.token,ai:await aiStatus(env,s.member)});
   }
   if(data.tag!==s.tag)return error('Your account changed. Refresh before continuing.',403);
+  if(action==='profile')return memberProfile(env,s);
   if(env.STUDIO_PUBLIC_SIGNUP==='true'){
     if(action==='ai-request')return requestAI(env,s.member,data.reason);
     if(action==='resume-review')return reviewResume(env,s.member,data);
@@ -379,14 +382,7 @@ async function directory(env,page=0){
       ORDER BY m.joined DESC,m.rowid DESC LIMIT ? OFFSET ?`).bind(now,size,page*size)
   ]);
   const members=await Promise.all(list.results.map(async row=>{
-    let name='Name unavailable';
-    if(row.display_name){
-      try{
-        const [iv,cipher]=row.display_name.split('.');
-        const decoded=await crypto.subtle.decrypt(context('directory-v1',row.member,row.lastLogin,bytes(iv)),await key(env),bytes(cipher));
-        name=JSON.parse(new TextDecoder().decode(decoded));
-      }catch{/* A subsequent login refreshes the name after key rotation. */}
-    }
+    const name=await directoryName(env,row)||'Name unavailable';
     return {name,number:row.number,joined:row.joined,lastLogin:row.lastLogin,lastSeen:row.lastSeen,
       signedIn:Boolean(row.signedIn),published:row.published,revokedAt:row.revoked_at,ref:await accessRef(row)};
   }));
@@ -405,7 +401,7 @@ export async function beta(req,env,url){
   const adminPage=path==='/beta/invites'||path==='/beta/members'||path==='/beta/ai-requests';
   if(req.method==='GET'&&(adminPage||path==='/beta/tools.js')){
     if(!await owner(req,env)){
-      return adminPage?Response.redirect(root,303):error('Not found.',404);
+      return adminPage?Response.redirect(new URL('/admin/login'+(path==='/beta/ai-requests'?'?next=ai-requests':''),url),303):error('Not found.',404);
     }
     if(!adminPage)return env.ASSETS.fetch(req);
   }
@@ -457,6 +453,7 @@ export async function beta(req,env,url){
   if(result.ok&&action!=='disconnect'){
     const now=Date.now();
     try{
+      await recordActivity(env.DB,s.member,action,now);
       await env.DB.prepare('UPDATE beta_directory SET last_seen=? WHERE member=? AND last_seen<?')
         .bind(now,s.member,now-60000).run();
     }catch{/* An activity timestamp must never change the result of a publishing request. */}
