@@ -14,7 +14,7 @@ for(const admin of [false,true]){
   await build({entryPoints:['beta-app.js'],outfile:admin?'public/beta/tools.js':'public/beta.js',
     external:['/resume-parser.js','/resume-export.js'],define:{__OWNER_TOOLS__:String(admin)},format:'esm',target:'es2022',minify:true,bundle:true});
 }
-for(const asset of ['index.html','home.html','home.css','home.js','style.css','avatar.png','mark.svg'])await copyFile(asset,'public/'+asset);
+for(const asset of ['index.html','home.html','home.css','home.js','style.css','loading.css','avatar.png','mark.svg'])await copyFile(asset,'public/'+asset);
 await copyFile('node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2','public/inter.woff2');
 await copyFile('node_modules/@fontsource-variable/inter/LICENSE','public/inter-license.txt');
 await copyFile('node_modules/lucide/LICENSE','public/lucide-license.txt');
