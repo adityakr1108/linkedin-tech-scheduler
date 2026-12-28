@@ -5,6 +5,7 @@ import {validVisual} from './visual.js';
 import {complete} from './writer.js';
 import {instructions,formatPost,styles} from './post.js';
 import {validType} from './post-types.js';
+import {templates,validTemplate} from './post-templates.js';
 import {memberEmail} from './member-email.js';
 import {publicEmail} from './public-email.js';
 import {aiStatus,requestAI,manageAI,budgetedWriter} from './ai-access.js';
@@ -219,7 +220,7 @@ async function finish(req,env,params,trace){
   console.warn(blocked?'beta_oauth_revoked':'beta_oauth_invitation_missing_or_expired');
   return redirect(blocked?'revoked':'invite');
 }
-const fields='id,day,body,mode,topic,visual_plan,version,status,modified';
+const fields="id,day,body,mode,topic,visual_plan,json_extract(visual_plan,'$.template') AS template,version,status,modified";
 const changed=()=>error('This draft changed or is no longer available. Reload your calendar.',409);
 function valid(day){
   const time=Date.parse(day+'T00:00:00Z');
@@ -280,6 +281,9 @@ async function memberAction(env,s,action,data){
     const research=data.topic==='news'&&data.research===true;
     if(typeof data.notes!=='string'||data.notes.length>2900)
       return error('Keep your topic under 2900 characters.');
+    const access=await aiStatus(env,s.member);
+    if(access.status!=='approved')return error('Request AI access before generating drafts.',403);
+    if(access.allowance!==null&&access.used>=access.allowance)return error('Your monthly AI allowance is used up.',429);
     if(!await allow(db,'beta-write:'+s.member,hour,8)||!await allow(db,'beta-ai',hour,60))
       return error('Writing limit reached. You can still write manually.',429);
     let notes=data.notes, url=notes.match(/https:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,;]+$/,'');
@@ -290,10 +294,8 @@ async function memberAction(env,s,action,data){
       if(!source)return error('No fresh matching announcement was found in the GitHub or Cloudflare feeds. Try a broader topic or provide source notes.',422);
       notes=source.notes;url=source.url;
     }
-    const access=await aiStatus(env,s.member);
-    if(access.status!=='approved')return error('Request AI access before generating drafts.',403);
-    if(access.allowance!==null&&access.used>=access.allowance)return error('Your monthly AI allowance is used up.',429);
-    const {body:text,visual}=await writeStory(budgetedWriter(complete,env,s.member),env,instructions(data.style||'auto',data.topic),{notes,perspective:data.perspective});
+    const structure=validTemplate(data.template)?' Follow this structure without bracketed placeholders: '+templates[data.template][2].join('; ')+'.':'';
+    const {body:text,visual}=await writeStory(budgetedWriter(complete,env,s.member),env,instructions(data.style||'auto',data.topic)+structure,{notes,perspective:data.perspective});
     if(text==='SKIP'||/https?:\/\/|www\./i.test(text))return error('Could not draft this post. Try a specific topic or choose another post type.',422);
     const body=formatPost(text)+(url?'\n\nSource: '+url:'');
     if(body.length>2900)return error('Shorten the notes and try again.');
@@ -303,7 +305,9 @@ async function memberAction(env,s,action,data){
     if(typeof data.body!=='string'||!data.body.trim()||data.body.length>2900||
        typeof data.day!=='string'||!valid(data.day)||!['auto','none','cover'].includes(data.mode))return error('Check the date, text and image choice.');
     const visual=readStory(data.visualPlan);
-    const args=[data.day,data.body.trim(),data.mode,data.topic??null,Date.now(),visual?JSON.stringify(visual):null];
+    const template=validTemplate(data.template)?data.template:null;
+    const args=[data.day,data.body.trim(),data.mode,data.topic??null,Date.now(),
+      visual||template?JSON.stringify({...visual,...(template?{template}:{})}):null];
     const row=data.id?
       await db.prepare("UPDATE OR IGNORE beta_posts SET day=?,body=?,mode=?,topic=COALESCE(?,topic),modified=?,visual_plan=?,version=version+1 WHERE id=? AND member=(SELECT member FROM beta_sessions WHERE id=?) AND version=? AND status='draft' RETURNING "+fields)
         .bind(...args,data.id,s.id,data.version).first():
