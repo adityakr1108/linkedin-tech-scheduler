@@ -5,6 +5,7 @@ import {instructions,formatPost} from './post.js';
 import {allow} from './auth.js';
 import {aiStatus,budgetedWriter} from './ai-access.js';
 const hour=3600000;
+const dayMs=24*hour;
 
 import {fetchNews as news} from './news.js';
 async function generate(env,row,day,rule,getNews){
@@ -52,23 +53,25 @@ async function generate(env,row,day,rule,getNews){
 export async function draftMembers(env,time){
   const now=Date.now();
   if(!Number.isFinite(time)||now-time>hour||time>now+60000)return;
-  const local=new Date(time+19800000),day=local.toISOString().slice(0,10),weekday=local.getUTCDay();
+  const local=new Date(time+19800000),runDay=local.toISOString().slice(0,10);
   const db=env.DB;
   const {results}=await db.prepare(
     "SELECT member,revision,plan FROM beta_schedules JOIN beta_members USING(member) WHERE revoked_at IS NULL AND json_extract(plan,'$.paused')=0 "+
-    "AND json_extract(plan,'$.hour')=? AND json_extract(plan,?) IS NOT NULL AND (last_day IS NULL OR last_day<?) "+
-    "AND NOT EXISTS(SELECT 1 FROM beta_posts p WHERE p.member=beta_schedules.member AND p.day=?)")
-    .bind(local.getUTCHours(),'$.days['+weekday+']',day,day).all();
+    "AND json_extract(plan,'$.hour')=? AND (last_day IS NULL OR last_day<?)")
+    .bind(local.getUTCHours(),runDay).all();
   let feed;
   const getNews=()=>feed??=news(now);
   for(const row of results){
     const {member,revision}=row;
-    const reserved=await db.prepare("UPDATE beta_schedules SET last_day=?,outcome='Preparing' WHERE member=? AND revision=? AND (last_day IS NULL OR last_day<?) RETURNING member")
-      .bind(day,member,revision,day).first();
+    const plan=JSON.parse(row.plan),publishDate=new Date(local.getTime()+(plan.reviewDays??0)*dayMs);
+    const day=publishDate.toISOString().slice(0,10),rule=plan.days[publishDate.getUTCDay()];
+    if(!rule)continue;
+    const reserved=await db.prepare("UPDATE beta_schedules SET last_day=?,outcome='Preparing' WHERE member=? AND revision=? AND (last_day IS NULL OR last_day<?) AND NOT EXISTS(SELECT 1 FROM beta_posts WHERE member=? AND day=?) RETURNING member")
+      .bind(runDay,member,revision,runDay,member,day).first();
     if(!reserved)continue;
     let outcome='Generation failed';
-    try{outcome=await generate(env,row,day,JSON.parse(row.plan).days[weekday],getNews)}
+    try{outcome=await generate(env,row,day,rule,getNews)}
     catch{/* Keep drafts and notes out of logs. A failure never retries automatically. */}
-    await db.prepare('UPDATE beta_schedules SET outcome=? WHERE member=? AND last_day=?').bind(outcome,member,day).run();
+    await db.prepare('UPDATE beta_schedules SET outcome=? WHERE member=? AND revision=? AND last_day=?').bind(outcome,member,revision,runDay).run();
   }
 }

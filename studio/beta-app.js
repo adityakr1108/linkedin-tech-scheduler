@@ -3,7 +3,8 @@ import {findResumePassage} from './resume-edit.js';
 import {resumeBlocks,resumeDocumentText,resumeHighlights,replaceResumePassage} from './resume-document.js';
 import {typeName,typeHint,typeOptions} from './post-types.js';
 import {openSchedule} from './schedule-ui.js';
-import {defaults} from './plan.js';
+import {clockText,defaults,memberPublishMinutes} from './plan.js';
+import {findTemplate} from './post-templates.js';
 import {drawVisual,snapshot} from './visual.js';
 import {readStory} from './story.js';
 import {composeMarkup,setupComposer} from './member-composer.js';
@@ -108,23 +109,14 @@ async function startMemberPost(startMonth,writer=false,custom=false){
   note('Choose an available date on the calendar to write a draft.');
 }
 function openMemberSchedule(){
-  modal('Scheduler','<p>Set a publishing time for a post you write and review.</p>'+
-    (connected?btn('scheduleManual','Write a post',PenLine,'primary'):btn('scheduleConnect','Connect LinkedIn',ArrowRight))+
-    '<hr><h3>Recurring AI drafts</h3><p>Prepare drafts for review on selected days.</p>'+
-    (ai.status==='approved'||!memberPlan?.paused?btn('scheduleRecurring','Manage recurring drafts',CalendarClock):btn('scheduleAI','Request AI access',Sparkles))+
-    (publicStudio&&ai.status==='approved'?btn('scheduleFacts','Career facts',ClipboardCheck):''));
-  if(connected)listen('scheduleManual',()=>startMemberPost(month,false,true));
-  else listen('scheduleConnect',account);
-  if($('scheduleRecurring'))listen('scheduleRecurring',openRecurringSchedule);
-  else listen('scheduleAI',AIRequest);
-  if($('scheduleFacts'))listen('scheduleFacts',openCareerFacts);
-}
-function openRecurringSchedule(){
-  panel.close();
-  openSchedule(memberPlan,false,async next=>{
-    await call('schedule',{plan:next});
+  openSchedule(memberPlan||defaults(false),false,async next=>{
+    const result=await call('schedule',{plan:next});
+    memberPlan=result.plan;
     note(next.paused?'Scheduler paused':'Schedule saved');
     if(memberView==='calendar')calendar().catch(err=>note(err.message));
+  },{
+    careerFacts:publicStudio&&ai.status==='approved'?openCareerFacts:null,
+    requestAccess:publicStudio&&ai.status!=='approved'?AIRequest:null
   });
 }
 const privacyLink='<a href="/beta/privacy" target="_blank" rel="noopener">Privacy and terms</a>';
@@ -240,11 +232,7 @@ async function calendar(target=month){
     (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Choose a date on the calendar or create your first draft.</p></div>')+'</section></div></section>','calendar');
   const move=delta=>{const d=new Date(month+'-01T12:00:00');d.setMonth(d.getMonth()+delta);return calendar(dateKey(d).slice(0,7))};
   listen('prev',()=>move(-1));listen('next',()=>move(1));listen('today',()=>calendar(today.slice(0,7)));
-  listen('planner',()=>openSchedule(plan,false,async next=>{
-    await call('schedule',{plan:next});
-    note(next.paused?'Scheduler paused':'Schedule saved');
-    calendar().catch(err=>note(err.message));
-  }));
+  listen('planner',openMemberSchedule);
   listen('create',()=>startMemberPost(month));
   listen('custom',()=>startMemberPost(month,false,true));
   if($('setupEmail'))listen('setupEmail',()=>emailSetup());
@@ -366,37 +354,42 @@ function edit(day,writer=false,row=null,custom=false){
     const image=$('image');image.hidden=!value||mode==='none';
     if(!image.hidden)drawVisual(image,value,$('kind').value,mode,user,visualPlan);
   }
-  $('mode').onchange=draw;$('kind').onchange=draw;$('research').onchange=draw;setupComposer(panel,draw);
-  $('body').addEventListener('input',()=>{visualPlan=null;draw()});
+  $('mode').onchange=draw;$('kind').onchange=draw;$('research').onchange=draw;setupComposer(panel,draw,row?.template);
+  $('body').addEventListener('input',()=>{visualPlan=null;$('replaceDraft').hidden=true;draw()});
   $('kind').addEventListener('change',()=>{visualPlan=null;draw()});
-  listen('write',async()=>{
+  async function generateDraft(replace=false){
     if(publicStudio&&ai.status!=='approved'){note('Save your draft, then open AI writer from the sidebar to request access.');return}
-    if($('body').value&&!confirm('Replace the editor text with a new draft?'))return;
+    if($('body').value.trim()&&!findTemplate($('body').value)&&!replace){$('replaceDraft').hidden=false;$('replaceDraftConfirm').focus();return}
+    $('replaceDraft').hidden=true;
     $('feedback').textContent='Writing…';
     const topic=$('kind').value,notes=$('notes').value,perspective=$('perspective').value,original=$('body').value;
     const research=topic==='news'&&$('research').checked;
     if(research)$('feedback').textContent='Finding a recent announcement and writing…';
-    const result=await call('write',{notes,perspective,topic,research,style:$('writingStyle').value});
-    if(topic!==$('kind').value||notes!==$('notes').value||perspective!==$('perspective').value||original!==$('body').value){note('Your inputs changed. Generate a fresh draft.');return}
+    const template=$('postTemplate').value;
+    const result=await call('write',{notes,perspective,topic,research,template,style:$('writingStyle').value});
+    if(topic!==$('kind').value||notes!==$('notes').value||perspective!==$('perspective').value||original!==$('body').value||template!==$('postTemplate').value){note('Your inputs changed. Generate a fresh draft.');return}
     $('body').value=result.body;$('body').dispatchEvent(new Event('input'));visualPlan=readStory(result.visual);draw();$('feedback').textContent='Draft ready.';
-  });
+  }
+  listen('write',()=>generateDraft());
+  listen('replaceDraftConfirm',()=>generateDraft(true));
+  listen('keepDraft',()=>{$('replaceDraft').hidden=true;$('body').focus()});
   if(row)listen('remove',async()=>{
     if(!confirm('Delete this draft?'))return;
     await call('remove',{id:row.id,version:row.version});panel.close();await calendar();
   });
   async function save(review){
-    const {row:saved}=await call('save',{topic:$('kind').value,id:row?.id,version:row?.version,day:$('date').value,body:$('body').value,mode:$('mode').value,visualPlan});
+    const {row:saved}=await call('save',{topic:$('kind').value,id:row?.id,version:row?.version,day:$('date').value,body:$('body').value,mode:$('mode').value,template:$('postTemplate').value,visualPlan});
     await calendar(saved.day.slice(0,7));
     if(review)reviewPost(saved);else{panel.close();note('Draft saved')}
   }
   listen('save',()=>save(false));listen('review',()=>save(true));
 }
 function reviewPost(row){
-  const time=row.scheduled_at?new Date(row.scheduled_at+19800000).toISOString().slice(11,16):'09:00';
+  const time=row.scheduled_at?new Date(row.scheduled_at+19800000).toISOString().slice(11,16):clockText(memberPublishMinutes(memberPlan||defaults(false)));
   modal('Review post','<p>Review the public post for <strong>'+esc(user)+'</strong>. Choose when to share it.</p>'+
     '<section class="preview"><div class="copy">'+esc(row.body)+'</div><canvas id="final"></canvas></section>'+
     '<label>Publish time · '+pretty(row.day)+' · IST<input id="publishTime" type="time" value="'+time+'" required></label>'+
-    '<p>Scheduling approves this exact text and graphic for the selected time. The recurring scheduler prepares drafts for review.</p><footer>'+btn('back','Edit draft')+
+    '<p>Confirm this post and preview to schedule it for the selected time.</p><footer>'+btn('back','Edit draft')+
     (row.scheduled_at&&!row.schedule_error?btn('cancelScheduled','Cancel schedule'):'')+
     (connected?btn('publish','Publish now',Send)+btn('schedulePost',row.scheduled_at?'Update schedule':'Schedule post',CalendarClock,'primary'):btn('connectBeforePublishing','Connect LinkedIn to publish',ArrowRight,'primary'))+'</footer>');
   const image=$('final');

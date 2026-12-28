@@ -588,3 +588,6 @@ dialog.resume-workbench[open]{display:flex;flex-direction:column;width:calc(100v
 }
 .resume-link{color:#1a55a1;text-decoration:underline;text-underline-offset:.12em}
 .resume-link[data-icon]::before{content:attr(data-icon);display:inline-block;color:#25272b;font:700 .82em/1 system-ui,sans-serif;margin-right:.3em;text-decoration:none}
+.member-ai-actions[hidden]{display:none}
+#replaceDraft{flex-wrap:wrap;margin-top:8px}
+#replaceDraft span{flex:1 0 100%;font-size:13px}

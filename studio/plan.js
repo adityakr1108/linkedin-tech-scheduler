@@ -12,9 +12,10 @@ export function displayTime(minutes){
 }
 export const draftMinutes=plan=>plan.hour*60+(plan.minute??0);
 export const publishMinutes=plan=>plan.publishMinutes??540;
+export const memberPublishMinutes=plan=>plan.publishMinutes??Math.max(540,Math.min(1439,(plan.hour+1)*60));
 export const publishAt=(day,plan)=>Date.parse(day+'T'+clockText(publishMinutes(plan))+':00+05:30');
 export function defaults(owner){
-  return {paused:!owner,hour:8,...(owner?{minute:0,publishMinutes:540}:{}),days:[null,{topic:'knowledge',context:'library'},null,null,{topic:'news',context:'news'},null,null],
+  return {paused:!owner,hour:8,...(owner?{minute:0,publishMinutes:540}:{reviewDays:0}),days:[null,{topic:'knowledge',context:'library'},null,null,{topic:'news',context:'news'},null,null],
     notes:'',perspective:'',style:'auto',mode:'auto',revision:''};
 }
 export function validatePlan(input,owner){
@@ -27,11 +28,15 @@ export function validatePlan(input,owner){
   const minute=input.minute??0,publish=publishMinutes(input);
   if(owner&&(!Number.isInteger(minute)||minute<0||minute>59||!Number.isInteger(publish)||
     publish>=1440||publish<=hour*60+minute))return null;
+  const reviewDays=input.reviewDays??0,memberPublish=memberPublishMinutes(input);
+  if(!owner&&(!Number.isInteger(reviewDays)||reviewDays<0||reviewDays>30||
+    !Number.isInteger(memberPublish)||memberPublish<0||memberPublish>=1440||
+    (!reviewDays&&memberPublish<=hour*60)))return null;
   for(const rule of input.days){
     if(rule===null)continue;
     if(!validType(rule?.topic)||!Object.keys(contexts).includes(rule.context)||(owner&&rule.context==='career')||
       (rule.context==='notes'&&notes.length<20))return null;
   }
   if(!paused&&!input.days.some(Boolean))return null;
-  return {paused,hour,...(owner?{minute,publishMinutes:publish}:{}),style,mode,notes,perspective,revision,days:input.days.map(r=>r&&({topic:r.topic,context:r.context}))};
+  return {paused,hour,...(owner?{minute,publishMinutes:publish}:{reviewDays,publishMinutes:memberPublish}),style,mode,notes,perspective,revision,days:input.days.map(r=>r&&({topic:r.topic,context:r.context}))};
 }

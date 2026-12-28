@@ -232,6 +232,40 @@ test('member schedules use the selected source, keep references and reject stale
   assert.equal((await b.act('calendar',{month})).data.posts.length,0);
 });
 
+test('a member review lead creates one private draft for the future publishing day',async t=>{
+  const x=setup(t);
+  let now=Date.parse('2026-12-30T08:00:00+05:30');
+  t.mock.method(Date,'now',()=>now);
+  const member=await x.login('ahead');
+  const days=Array(7).fill(null);
+  days[0]={topic:'project',context:'notes'};
+  const plan={...defaults(false),paused:false,days,reviewDays:4,publishMinutes:600,notes:'Implemented a checkout inventory adjustment.'};
+  assert.equal((await member.act('schedule',{plan:{...plan,reviewDays:31}})).status,400);
+  const saved=await member.act('schedule',{plan});
+  assert.equal(saved.status,200);
+  assert.equal(saved.data.plan.reviewDays,4);
+  assert.equal(saved.data.plan.publishMinutes,600);
+  let calls=0;
+  x.env.AI={run:async()=>{calls++;return {response:'How I updated checkout inventory.'}}};
+  await worker.scheduled({cron:'30 * * * *',scheduledTime:now},x.env);
+  await worker.scheduled({cron:'30 * * * *',scheduledTime:now},x.env);
+  const queue=(await member.act('posts',{view:'queue',page:0})).data.posts;
+  assert.deepEqual(queue.map(post=>[post.day,post.status,post.scheduled_at]),[['2027-01-03','draft',null]]);
+  assert.equal(calls,1);
+  assert.equal(x.sends.length,0);
+});
+
+test('a selected post template survives saving and reopening the draft',async t=>{
+  const x=setup(t),member=await x.login('templates');
+  const saved=await member.act('save',{day,body:'I built an inventory service.',mode:'cover',topic:'project',template:'launch'});
+  assert.equal(saved.status,200);
+  assert.equal(saved.data.row.template,'launch');
+  const result=await member.act('posts',{view:'queue',page:0});
+  assert.equal(result.data.posts[0].template,'launch');
+  const cleared=await member.act('save',{day,id:saved.data.row.id,version:saved.data.row.version,body:'Updated draft.',mode:'cover',template:''});
+  assert.equal(cleared.data.row.template,null);
+});
+
 test('scheduler skips prewritten posts and stays paused across days',async t=>{
   const x=setup(t);
   let now=Date.parse(day+'T08:00:00+05:30');
