@@ -637,7 +637,7 @@ test('public email signup queues delivery, permits manual drafts, and requires L
   assert.equal(approval.status,200);
   const resume='Backend Developer. Built a Go service to accept and validate checkout requests. Used PostgreSQL transactions and a checkout key to prevent duplicate orders.';
   let calls=0;
-  x.env.AI={async run(){calls++;return {response:JSON.stringify({
+  x.env.AI={async run(){if(++calls===1)return {response:'{"ratings":['};return {response:JSON.stringify({
     currentRole:'Backend Developer',targetRole:'Backend Engineer',level:'Mid',ratings:[4,3,3,3,4,2],
     summary:'The resume shows relevant backend work and needs clearer evidence of scope.',
     assessments:Array.from({length:6},()=>({reason:'The resume describes checkout work.',quote:'Built a Go service',
@@ -658,7 +658,7 @@ test('public email signup queues delivery, permits manual drafts, and requires L
   assert.equal(report.data.findings[0].priority,'high');
   assert.equal(report.data.strengths.length,1);
   assert.equal((await review()).status,429);
-  assert.equal(calls,1);
+  assert.equal(calls,2);
 });
 
 test('public LinkedIn signup requires no invitation and starts with no AI grant',async t=>{
