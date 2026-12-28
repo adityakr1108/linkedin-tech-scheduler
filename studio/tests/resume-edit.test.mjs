@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {findResumePassage} from '../resume-edit.js';
 import {parseResumeReview} from '../resume-review.js';
-import {resumeBlocks,resumeDocumentText,resumeHighlights,replaceResumePassage} from '../resume-document.js';
+import {pdfResumeBlocks,resumeBlocks,resumeDocumentText,resumeHighlights,replaceResumePassage} from '../resume-document.js';
 import {createResumeDocx} from '../resume-export.js';
 import JSZip from 'jszip';
 
@@ -57,4 +57,25 @@ test('resume documents keep headings, mark passages across lines and export edit
   assert.match(document,/Delivered an API for R&amp;D\./);
   assert.match(document,/<w:outlineLvl w:val="0"\/>/);
   assert.doesNotMatch(document,/three services/);
+});
+
+test('PDF layout keeps wrapped bullets together and separate jobs with right-aligned dates',async()=>{
+  const item=(str,x,y,width,height=9)=>({str,width,height,transform:[height,0,0,height,x,y]});
+  const {blocks}=pdfResumeBlocks([
+    item('Sample Engineer',210,750,190,24),
+    item('Professional Experience',28,700,130,11),
+    item('Backend Engineer (Example One)',40,680,190),item('Jun 2026 – Present (Delhi)',425,680,145),
+    item('• Built an inventory API with PostgreSQL',42,668,420),
+    item('and documented the retry policy.',50,656,175),
+    item('Software Engineer (Example Two)',40,640,178),item('May 2024 – Dec 2025 (Delhi)',419,640,153),
+    item('• Maintained a publishing pipeline.',42,628,210)
+  ],612,true);
+  assert.deepEqual(blocks.map(block=>block.type),['title','heading','entry','bullet','entry','bullet']);
+  assert.equal(blocks[2].text,'Backend Engineer (Example One)\tJun 2026 – Present (Delhi)');
+  assert.equal(blocks[3].text,'• Built an inventory API with PostgreSQL and documented the retry policy.');
+  assert.equal(blocks[4].text,'Software Engineer (Example Two)\tMay 2024 – Dec 2025 (Delhi)');
+  const doc=await JSZip.loadAsync(await createResumeDocx(blocks,'letter'));
+  const body=await doc.file('word/document.xml').async('string');
+  assert.match(body,/<w:pgSz w:w="12240" w:h="15840"\/>/);
+  assert.match(body,/<w:tab w:val="right" w:pos="11120"\/>/);
 });
