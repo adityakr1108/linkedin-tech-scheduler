@@ -63,6 +63,7 @@ function setup(t){
     const start=await call('start',{invite,consent:true,notice:'directory-v1'});
     const url=new URL(start.data.url);
     assert.equal(url.searchParams.get('scope'),'openid profile w_member_social');
+    assert.equal(url.searchParams.get('enable_extended_login'),'true');
     assert.equal(url.searchParams.get('redirect_uri'),origin+'/beta/callback');
     const path='callback?code='+member+'&state='+url.searchParams.get('state');
     return {cookie:start.cookies[0],finish:cookie=>call(path,undefined,cookie)};

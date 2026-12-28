@@ -152,7 +152,7 @@ async function start(req,env,data){
   await env.DB.prepare('INSERT INTO beta_oauth(id,invite,expires) VALUES(?,?,?)')
     .bind(await hash('directory-v1:'+state+browser),invite,Date.now()+600000).run();
   const query=new URLSearchParams({response_type:'code',client_id:env.LINKEDIN_CLIENT_ID.trim(),
-    redirect_uri:callback,state,scope:'openid profile w_member_social'});
+    redirect_uri:callback,state,scope:'openid profile w_member_social',enable_extended_login:'true'});
   return json({url:'https://www.linkedin.com/oauth/v2/authorization?'+query},200,[cookie(loginCookie,browser,600)]);
 }
 async function finish(req,env,params,trace){
