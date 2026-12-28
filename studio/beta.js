@@ -7,7 +7,7 @@ import {instructions,formatPost,styles} from './post.js';
 import {validType} from './post-types.js';
 import {memberEmail} from './member-email.js';
 import {publicEmail} from './public-email.js';
-import {aiStatus,requestAI,manageAI,budgetedWriter} from './ai-access.js';
+import {aiStatus,requestAI,requestExtraAI,manageAI,budgetedWriter} from './ai-access.js';
 import {memberProfile,recordActivity} from './member-profile.js';
 import {reviewResume,careerFacts} from './resume-review.js';
 import {fetchNews,chooseNews} from './news.js';
@@ -241,6 +241,7 @@ async function memberAction(env,s,action,data){
   if(action==='profile')return memberProfile(env,s);
   if(env.STUDIO_PUBLIC_SIGNUP==='true'){
     if(action==='ai-request')return requestAI(env,s.member,data.reason);
+    if(action==='ai-extra-request')return requestExtraAI(env,s.member,data.units,data.reason);
     if(action==='resume-review')return reviewResume(env,s.member,data);
     if(action==='career-facts')return careerFacts(env,s.member,data);
     if(action==='ai-status')return json(await aiStatus(env,s.member));

@@ -115,3 +115,11 @@ Before deploying the public build:
 5. Run `npm ci`, `npm test`, `npm run build`, and deploy with the existing authorized Wrangler workflow. Verify delivery to a test mailbox, sign in using the code, and confirm that a manual draft shows **Connect LinkedIn to publish**. Approve a test AI request and run a single resume review before sharing the public member URL.
 
 Resume PDFs and DOCX files are parsed in the browser. Scanned pages use bundled English OCR. Only the extracted text needed for a review goes to Workers AI after common contact details are redacted. Recent output includes a versioned rubric and line-level suggestions. The original document and review response are not stored in Studio. Explicitly approved career facts are saved independently and can be selected as a scheduled draft source.
+
+Before deploying extra AI usage requests, run the D1 migration from `studio/`.
+
+```powershell
+npx --yes wrangler@4.169.1 d1 execute linkedin-reviews --remote --file ai-extra-usage.sql
+```
+
+Approved members request up to 20 extra units per UTC calendar month from **My profile → Monthly AI usage**. The owner reviews pending requests under **AI access → Extra units**. Approval adds units for the current month and usage still counts against the shared ceiling. Studio sends the owner an email through the existing queue and Resend configuration.

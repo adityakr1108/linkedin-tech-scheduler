@@ -190,7 +190,8 @@ async function handle(req,env){
 }
 export default {
   async queue(batch,env){
-    const isAI=message=>Number.isSafeInteger(message.body?.aiRequest)&&message.body.aiRequest>0;
+    const isAI=message=>(Number.isSafeInteger(message.body?.aiRequest)&&message.body.aiRequest>0)||
+      (typeof message.body?.aiExtraRequest==='string'&&/^[a-f0-9-]{36}$/.test(message.body.aiExtraRequest));
     await Promise.all([
       deliverOtp({messages:batch.messages.filter(message=>!isAI(message))},env),
       deliverAIRequests(batch.messages.filter(isAI),env)
