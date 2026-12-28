@@ -51,7 +51,7 @@ export async function extractResumeDocument(file){
           blocks.push(...resumeBlocks(data.text).map((block,index)=>i>1&&index===0&&block.type==='title'?{...block,type:'body'}:block));
           previous=null;
         }else{
-          const parsed=pdfResumeBlocks(items,layout.width,i===1,previous);
+          const parsed=pdfResumeBlocks(items,layout.width,i===1,previous,await page.getAnnotations());
           blocks.push(...parsed.blocks);
           previous=parsed.last;
         }

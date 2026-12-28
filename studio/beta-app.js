@@ -1,3 +1,4 @@
+import {resumeLinkIcon,resumeLinkSpans} from './resume-links.js';
 import {findResumePassage} from './resume-edit.js';
 import {resumeBlocks,resumeDocumentText,resumeHighlights,replaceResumePassage} from './resume-document.js';
 import {typeName,typeHint,typeOptions} from './post-types.js';
@@ -7,7 +8,7 @@ import {drawVisual,snapshot} from './visual.js';
 import {readStory} from './story.js';
 import {composeMarkup,setupComposer} from './member-composer.js';
 import {firstAvailableDay,nextMonth} from './member-dates.js';
-import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,FlaskConical,Menu,Clock3,PenLine} from 'lucide';
+import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,Menu,Clock3,PenLine} from 'lucide';
 
 const $=id=>document.getElementById(id);
 const app=$('app'), panel=$('panel'), notice=$('notice');
@@ -60,7 +61,7 @@ function shell(content,tools=''){
 const memberViews={
   calendar:['Calendar',CalendarDays],queue:['Review queue',ClipboardCheck],
   scheduled:['Scheduled',CalendarClock],published:['Published',CheckCheck],
-  all:['All posts',Archive],tests:['Test drafts',FlaskConical]
+  all:['All posts',Archive]
 };
 function memberFrame(content,view){
   memberView=view;
@@ -72,7 +73,7 @@ function memberFrame(content,view){
     '<a class="member-brand" href="/beta"><img src="/mark.svg" width="32" alt="">Studio</a>'+
     '<div class="member-channel"><span class="member-li">in</span><span>LinkedIn<small>Personal profile</small></span></div>'+
     '<h4>Workspace</h4><nav aria-label="Workspace">'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav>'+
-    '<h4>Tools</h4><nav aria-label="Tools"><button type="button" data-tool="write" class="member-nav">'+icon(Sparkles)+'AI writer</button>'+(publicStudio?'<button type="button" data-tool="resume" class="member-nav">'+icon(ClipboardCheck)+'Resume review</button>':'')+nav('tests')+
+    '<h4>Tools</h4><nav aria-label="Tools"><button type="button" data-tool="write" class="member-nav">'+icon(Sparkles)+'AI writer</button>'+(publicStudio?'<button type="button" data-tool="resume" class="member-nav">'+icon(ClipboardCheck)+'Resume review</button>':'')+
     '<button type="button" data-tool="schedule" class="member-nav">'+icon(CalendarClock)+'Scheduler</button></nav></div>'+
     '<button class="member-profile" id="account"><b class="avatar">'+initials()+'</b><span>'+esc(user)+'<small>Member</small></span>'+icon(LogOut)+'</button></aside>'+
     '<button class="member-shade" aria-label="Close navigation"></button><main class="member-main">'+
@@ -252,7 +253,6 @@ async function calendar(target=month){
 async function showMemberView(view,page=0){
   const request=++listRequest;
   if(view==='calendar'){await calendar();return}
-  if(view==='tests'){practice();return}
   const result=await call('posts',{view,page});
   if(request!==listRequest)return;
   posts=result.posts;listPage=page;
@@ -270,27 +270,6 @@ async function showMemberView(view,page=0){
   listen('create',()=>startMemberPost(today.slice(0,7)));
   for(const b of app.querySelectorAll('[data-id]'))b.onclick=()=>{const p=posts.find(p=>p.id===b.dataset.id);if(p)edit(p.day,false,p)};
   if($('older')){listen('older',()=>showMemberView(view,page-1));listen('newer',()=>showMemberView(view,page+1))}
-}
-let practiceDrafts=[];
-function practice(){
-  memberFrame('<section class="member-content"><div class="bar"><div><div class="cal-eyebrow">'+icon(FlaskConical)+' TOOLS</div><h1>Test drafts<span>.</span></h1><p>Try ideas privately in this tab. Practice drafts cannot be published and disappear on refresh.</p></div>'+btn('practiceNew','New test draft',Plus,'primary')+'</div>'+
-    '<section class="paper member-list"><div class="member-list-head"><h2>Practice workspace</h2><small>'+practiceDrafts.length+' drafts</small></div>'+
-    (practiceDrafts.map((p,i)=>'<button class="member-post" data-practice="'+i+'"><strong>'+esc(p.split('\n')[0])+'</strong>'+icon(ChevronRight)+'</button>').join('')||
-    '<div class="empty">'+icon(FlaskConical)+'<strong>No test drafts yet</strong><p>Use this space to experiment with your writing.</p></div>')+'</section></section>','tests');
-  listen('practiceNew',()=>practiceEdit());
-  for(const b of app.querySelectorAll('[data-practice]'))b.onclick=()=>practiceEdit(Number(b.dataset.practice));
-}
-function practiceEdit(index){
-  modal('Test draft','<p>Practice stays in this tab and cannot be published.</p><label>Post text<textarea id="practiceText" rows="8" maxlength="2900"></textarea></label><footer>'+
-    (index!==undefined?btn('practiceDelete','Delete',Trash2,'danger'):'')+btn('practiceSave','Save test draft',Check,'primary')+'</footer>');
-  $('practiceText').value=practiceDrafts[index]||'';
-  listen('practiceSave',()=>{
-    const body=$('practiceText').value.trim();
-    if(!body){$('feedback').textContent='Enter some text first.';return}
-    if(index===undefined)practiceDrafts.unshift(body);else practiceDrafts[index]=body;
-    panel.close();practice();note('Test draft saved in this tab');
-  });
-  if(index!==undefined)listen('practiceDelete',()=>{practiceDrafts.splice(index,1);panel.close();practice()});
 }
 function modal(title,body){
   panel.className='';
@@ -506,7 +485,7 @@ function showResume(report,draft){
   const cleanLine=value=>value.replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
   const readBlocks=()=>[...editor.children].map(line=>({
     text:cleanLine(line.dataset.split?[...line.children].map(part=>part.innerText).join('\t'):line.innerText),
-    type:line.dataset.type
+    type:line.dataset.type,links:line.dataset.links?JSON.parse(line.dataset.links):[]
   }));
   const readText=()=>resumeDocumentText(readBlocks());
   const canClose=()=>!busy&&((readText()===savedText&&!formatted)||confirm('Close this review and discard changes since your last download?'));
@@ -526,6 +505,8 @@ function showResume(report,draft){
       line.className='resume-line';
       line.dataset.type=block.type;
       line.dataset.marker=hasMarker(block.text);
+      if(block.links?.length)line.dataset.links=JSON.stringify(block.links);
+      const links=resumeLinkSpans(block.text,block.links);
       const spans=highlights[index]||[];
       const tab=block.text.indexOf('\t');
       const paint=(element,from,to,label)=>{
@@ -536,18 +517,34 @@ function showResume(report,draft){
           element.setAttribute('aria-label',label);
         }
         const relevant=spans.filter(span=>span.start<to&&span.end>from);
-        const boundaries=[...new Set([from,to,...relevant.flatMap(span=>[Math.max(from,span.start),Math.min(to,span.end)])])].sort((a,b)=>a-b);
+        const boundaries=[...new Set([from,to,...[...relevant,...links].filter(span=>span.start<to&&span.end>from)
+          .flatMap(span=>[Math.max(from,span.start),Math.min(to,span.end)])])].sort((a,b)=>a-b);
+        let activeLink=null,anchor=null;
         for(let i=0;i<boundaries.length-1;i++){
           const start=boundaries[i],end=boundaries[i+1];
           const matching=relevant.filter(span=>span.start<=start&&span.end>=end);
-          const content=block.text.slice(start,end);
+          const link=links.find(span=>span.start<=start&&span.end>=end);
+          if(link!==activeLink){
+            activeLink=link;
+            anchor=null;
+            if(link){
+              anchor=document.createElement('a');
+              anchor.className='resume-link';
+              anchor.href=link.href;
+              anchor.target='_blank';
+              anchor.rel='noopener noreferrer';
+              if(block.type==='contact')anchor.dataset.icon=resumeLinkIcon(link.href);
+              element.append(anchor);
+            }
+          }
+          const content=block.text.slice(start,end),parent=anchor||element;
           if(matching.length){
             const mark=document.createElement('mark');
             mark.textContent=content;
             mark.dataset.findings=matching.map(span=>span.index).join(' ');
             mark.title=matching.map(span=>report.findings[span.index].heading).join(' · ');
-            element.append(mark);
-          }else element.append(document.createTextNode(content));
+            parent.append(mark);
+          }else parent.append(document.createTextNode(content));
         }
       };
       const label='Resume line '+(index+1);

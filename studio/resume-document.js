@@ -1,4 +1,5 @@
 import {findResumePassage} from './resume-edit.js';
+import {resumeLinkUrl} from './resume-links.js';
 
 const headings=/^(?:(?:career|professional|technical|relevant|work|academic)\s+)*(?:summary|profile|skills|experience|employment|education|projects?|certifications?|achievements?|awards?|publications?|languages|interests|volunteering|references|training|honors|coursework)\s*:?$/i;
 const bullet=/^\s*[•▪◦‣·]\s*|^\s*[-*]\s+/;
@@ -23,14 +24,21 @@ export function resumeBlocks(text){
   });
 }
 
-export function pdfResumeBlocks(items,width,firstPage,previous=null){
+export function pdfResumeBlocks(items,width,firstPage,previous=null,annotations=[]){
+  const anchors=annotations.flatMap(annotation=>{
+    const url=resumeLinkUrl(annotation.url);
+    return annotation.subtype==='Link'&&url&&Array.isArray(annotation.rect)?[{url,rect:annotation.rect}]:[];
+  });
   const rows=[];
   for(const item of items){
     if(typeof item.str!=='string'||!item.str.trim())continue;
     const [,,,,x,y]=item.transform;
     let row=rows.find(candidate=>Math.abs(candidate.y-y)<2);
     if(!row){row={y,items:[]};rows.push(row)}
-    row.items.push({x,end:x+item.width,size:item.height,text:item.str.replace(/[\uE000-\uF8FF]/gu,'').trim()});
+    const end=x+item.width;
+    const anchor=anchors.find(({rect:[left,bottom,right,top]})=>y>=bottom-2&&y<=top+2&&
+      Math.min(end,right)-Math.max(x,left)>=item.width*.55&&item.width>0);
+    row.items.push({x,end,size:item.height,font:item.fontName,url:anchor?.url,text:item.str.replace(/[\uE000-\uF8FF]/gu,'').trim()});
   }
   const ordered=rows.sort((a,b)=>b.y-a.y).map(row=>({...row,items:row.items.filter(item=>item.text).sort((a,b)=>a.x-b.x)}))
     .filter(row=>row.items.length);
@@ -42,8 +50,14 @@ export function pdfResumeBlocks(items,width,firstPage,previous=null){
     ...ordered.map(row=>({...row,items:row.items.filter(item=>item.x>middle)}))].filter(row=>row.items.length):ordered;
   const blocks=[];
   let prev=previous,beforeSections=firstPage;
-  for(const {items,y} of flow){
+  for(const {items:rowItems,y} of flow){
     const join=segments=>segments.map(item=>item.text).join(' ').replace(/\s+([,.;:!?])/g,'$1');
+    const contactRow=beforeSections&&rowItems.some(item=>item.url||/^\+\d/.test(item.text));
+    const items=contactRow?rowItems.filter((item,index)=>{
+      const next=rowItems[index+1];
+      return !(Array.from(item.text).length===1&&!item.url&&!/[|+\p{N}]/u.test(item.text)&&next&&
+        next.font!==item.font&&(next.url||/^\+\d/.test(next.text))&&next.x-item.end<12);
+    }):rowItems;
     const raw=join(items);
     const left=items[0].x,right=items.at(-1).end,size=Math.max(...items.map(item=>item.size));
     let type=resumeBlockType(raw,firstPage&&blocks.length===0);
@@ -70,6 +84,18 @@ export function pdfResumeBlocks(items,width,firstPage,previous=null){
       }
     }
     const block={text,type};
+    const links=[];
+    for(let i=0;i<items.length;i++){
+      const item=items[i];
+      if(item.url){
+        const run=[item];
+        while(items[i+1]?.url===item.url)run.push(items[++i]);
+        links.push({label:join(run),url:item.url});
+      }else if(type==='contact'&&/^\+\d[\d(). -]{6,}$/.test(item.text)){
+        links.push({label:item.text,url:'tel:'+item.text.replace(/[^+\d]/g,'')});
+      }
+    }
+    if(links.length)block.links=links;
     blocks.push(block);
     prev={block,left,y};
   }
@@ -104,7 +130,7 @@ export function replaceResumePassage(blocks,range,rewrite){
     const suffix=block.text.slice(Math.min(block.text.length,range.end-start));
     if(start<=range.start&&end>=range.start){
       const lines=(prefix+rewrite+suffix).split('\n');
-      updated.push(...lines.map((text,index)=>({text,type:index? 'body':block.type})));
+      updated.push(...lines.map((text,index)=>({...(!index?block:{}),text,type:index?'body':block.type})));
     }else if(suffix){
       updated.at(-1).text+=suffix;
     }

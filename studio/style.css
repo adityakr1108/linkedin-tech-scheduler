@@ -160,3 +160,8 @@ dialog[open]{display:flex;flex-direction:column;overflow:hidden;height:min(90dvh
   .social #visual,.social #archivedArt{width:calc(100% + 28px);margin-inline:-14px}
   .schedule input,.schedule select{padding-inline:5px}
 }
+dialog.workflowDialog[open]{width:min(94vw,500px);height:auto;max-height:92dvh}
+.workflowForm{padding:16px 20px 20px;overflow:auto}
+.workflowForm label{display:grid;gap:6px}
+.workflowForm select{width:100%}
+.workflowForm .actions{justify-content:flex-end;margin-top:12px}

@@ -504,7 +504,7 @@ test('every Studio action enforces the expected session and origin',async t=>{
       'write','ai-status','ai-request','resume-review','career-facts','logout','disconnect','email-bind-request','email-bind-verify']
       .map(action=>'/beta/'+action),
     owner:[...['invite','members','access','ai-manage'].map(action=>'/beta/'+action),
-      ...['list','schedule','generate','image','create','edit','approve','reject','withdraw'].map(action=>'/api/'+action)]
+      ...['list','schedule','generate','image','create','edit','approve','reject','withdraw','run-test-draft'].map(action=>'/api/'+action)]
   };
   const request=(path,{session='',site=origin,method='POST',body={}}={})=>worker.fetch(new Request(origin+path,{
     method,headers:{Origin:site,Cookie:session,'Content-Type':'application/json'},

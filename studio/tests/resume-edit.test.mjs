@@ -5,6 +5,7 @@ import {parseResumeReview} from '../resume-review.js';
 import {pdfResumeBlocks,resumeBlocks,resumeDocumentText,resumeHighlights,replaceResumePassage} from '../resume-document.js';
 import {createResumeDocx} from '../resume-export.js';
 import JSZip from 'jszip';
+import {resumeLinkSpans} from '../resume-links.js';
 
 test('resume edits target a unique exact passage in the current draft',()=>{
   const quote='Built an inventory API across\nthree services.';
@@ -78,4 +79,23 @@ test('PDF layout keeps wrapped bullets together and separate jobs with right-ali
   const body=await doc.file('word/document.xml').async('string');
   assert.match(body,/<w:pgSz w:w="12240" w:h="15840"\/>/);
   assert.match(body,/<w:tab w:val="right" w:pos="11120"\/>/);
+});
+
+test('PDF annotations preserve labeled contact destinations and skip decorative glyphs',async()=>{
+  const item=(str,x,y,width,fontName='text')=>({str,width,height:9,fontName,transform:[9,0,0,9,x,y]});
+  const url='https://example.test/work?source=cv&view=full';
+  const {blocks}=pdfResumeBlocks([
+    item('Example Engineer',235,760,140),
+    item('Æ',200,740,6,'icons'),item('+1 202 555 0101',211,740,63),
+    item('|',281,740,3),item('R',290,740,6,'icons'),item('Portfolio',301,740,42),
+    item('Education',28,721,55)
+  ],612,true,null,[{subtype:'Link',url,rect:[300,738,346,750]}]);
+  const contact=blocks[1];
+  assert.equal(contact.text,'+1 202 555 0101 | Portfolio');
+  assert.equal(contact.links.find(link=>link.label==='Portfolio').url,url);
+  assert.equal(contact.links[0].url,'tel:+12025550101');
+  assert.deepEqual(resumeLinkSpans('Portfolio',[{label:'Portfolio',url:'file:///private'}]),[]);
+  const doc=await JSZip.loadAsync(await createResumeDocx(blocks,'letter'));
+  assert.match(await doc.file('word/document.xml').async('string'),/<w:hyperlink r:id="rId2">.*Portfolio.*<\/w:hyperlink>/);
+  assert.match(await doc.file('word/_rels/document.xml.rels').async('string'),/source=cv&amp;view=full/);
 });
