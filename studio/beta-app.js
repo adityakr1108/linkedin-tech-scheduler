@@ -1,4 +1,5 @@
 import {findResumePassage} from './resume-edit.js';
+import {resumeBlocks,resumeDocumentText,resumeHighlights,replaceResumePassage} from './resume-document.js';
 import {typeName,typeHint,typeOptions} from './post-types.js';
 import {openSchedule} from './schedule-ui.js';
 import {defaults} from './plan.js';
@@ -300,12 +301,12 @@ function modal(title,body){
 }
 async function profile(){
   const result=await call('profile');
-  const {activity,streak,activeDays,ai:usage,totals}=result;
-  const stats=[['Active days',activeDays],['Current streak',streak+' days'],['Posts published',totals.publish||0],['Posts scheduled',totals['schedule-post']||0]];
+  const {activity,streak,activeDays,ai:usage,totals,upcoming}=result;
+  const stats=[['Active days',activeDays],['Current streak',streak+' days'],['Posts published',totals.publish||0],['Scheduled in period',totals['schedule-post']||0]];
   modal('My profile','<div class="memberIdentity"><strong>'+esc(user)+'</strong><small>'+(connected?'LinkedIn connected':'LinkedIn disconnected')+'</small></div>'+
     '<h3>Last 30 days</h3><div class="profile-stats">'+stats.map(([label,value])=>'<div><small>'+label+'</small><strong>'+value+'</strong></div>').join('')+'</div>'+
     '<div class="profile-activity" aria-label="Daily activity">'+activity.map(day=>'<span class="'+(day.count?'active':'')+'" title="'+day.date+' · '+day.count+' actions" aria-label="'+day.date+' · '+day.count+' actions"></span>').join('')+'</div>'+
-    '<p><small>'+ (totals.save||0)+' draft saves · '+(totals.write||0)+' AI drafts · '+(totals['resume-review']||0)+' resume reviews · IST</small></p>'+
+    '<p><small>'+ (totals.save||0)+' draft saves · '+(totals.write||0)+' AI drafts · '+(totals['resume-review']||0)+' resume reviews · IST</small></p><p><small>'+esc(upcoming||0)+' upcoming scheduled posts</small></p>'+
     '<h3>Monthly AI usage</h3><p>'+ (usage.status==='approved'&&usage.allowance!==null?
       esc(usage.used)+' used · '+Math.max(0,usage.allowance-usage.used)+' remaining of '+esc(usage.allowance)+' units':
       usage.status==='approved'?'AI access is enabled.':'AI access · '+esc(aiLabels[usage.status]||'No active approval'))+'</p>'+
@@ -448,9 +449,11 @@ function openResume(){
     const target=$('resumeTarget').value,level=$('resumeLevel').value;
     const source=file?await (await import('/resume-parser.js')).extractResume(file):pasted;
     if(source.length<120||source.length>9000){note('Use a resume between 120 and 9,000 characters.');return}
-    const text=source.replace(/\r\n?/g,'\n');
+    const blocks=resumeBlocks(source);
+    const text=resumeDocumentText(blocks);
     $('feedback').textContent='Reviewing your resume…';
-    showResume(await call('resume-review',{text,target,level}),{text,target,level,original:text});
+    const filename=(file?.name||'Resume').replace(/\.(pdf|docx)$/i,'')+'-revised';
+    showResume(await call('resume-review',{text,target,level}),{text,target,level,original:text,blocks,filename});
   });
 }
 
@@ -466,7 +469,7 @@ function showResume(report,draft){
     '<p><strong>Problem</strong> '+esc(f.issue)+'</p><p><strong>Why it matters</strong> '+esc(f.why)+'</p>'+
     '<p><strong>How to fix it</strong> '+esc(f.fix)+'</p>'+
     (f.rewrite?'<div class="resume-rewrite"><strong>Suggested wording</strong><p>'+esc(f.rewrite)+'</p></div>':'')+
-    '<div class="resume-finding-actions">'+btn('locateResume'+i,f.quote?'Find in draft':'Open draft',PenLine)+
+    '<div class="resume-finding-actions">'+btn('locateResume'+i,f.quote?'Find in document':'Open document',PenLine)+
     (f.rewrite&&findResumePassage(draft.text,f.quote)?btn('applyResume'+i,'Apply wording',Check):'')+'</div></section>';
   modal('Resume review','<div class="resume-workspace">'+
     '<section class="resume-report" aria-label="Resume feedback"><section class="resume-score"><div><strong>'+esc(report.score)+'/100</strong>'+
@@ -478,69 +481,138 @@ function showResume(report,draft){
       blockquote(item.quote)+'<p>'+esc(item.why)+'</p></article>').join('')+'</details>':'')+
     '<details class="resume-support"><summary>Score breakdown</summary><p class="resume-method">Studio weights six category ratings to score the evidence for your selected role.</p>'+
     '<div class="resume-categories">'+report.breakdown.map(category).join('')+'</div></details></section>'+
-    '<section class="resume-edit-pane" aria-labelledby="resume-edit-title"><h3 id="resume-edit-title">Your editable draft</h3>'+
-    '<p>Make changes here, then copy the revised text to your resume document.</p>'+
-    '<textarea id="resumeDraft" aria-label="Editable resume text" spellcheck="true" maxlength="9000" rows="18"></textarea>'+
-    '<p class="resume-draft-state" id="resumeDraftState" role="status">Current review matches this draft.</p>'+
-    '<footer>'+btn('copyResume','Copy text',Copy)+btn('reviewAgain','Review edits',Sparkles,'primary')+'</footer></section></div>');
+    '<section class="resume-edit-pane" aria-labelledby="resume-edit-title"><h3 id="resume-edit-title">Editable resume</h3>'+
+    '<p>Edit on the page. Highlighted passages link to feedback.</p>'+
+    (/[\uFFFD\uE000-\uF8FF]/u.test(draft.text)?'<p>Some characters did not convert cleanly. Check symbols and contact details before downloading.</p>':'')+
+    '<div class="resume-format-tools"><label for="resumeLineStyle">Line style</label><select id="resumeLineStyle" disabled>'+
+    '<option value="body">Body text</option><option value="heading">Section heading</option><option value="title">Name or title</option><option value="bullet">Bullet</option></select></div>'+
+    '<div class="resume-document-scroll"><div id="resumeDraft" class="resume-document" aria-label="Editable resume page"></div></div>'+
+    '<p class="resume-draft-state" id="resumeDraftState" role="status">Current review matches this document.</p>'+
+    '<footer>'+btn('resumeDocx','Download DOCX')+btn('resumePdf','Save as PDF')+btn('reviewAgain','Review edits',Sparkles,'primary')+'</footer></section></div>');
   panel.classList.add('resume-workbench');
   panel.scrollTop=0;
-  const editor=$('resumeDraft'),editStatus=$('resumeDraftState');
-  editor.value=draft.text;
-  let copiedText=draft.original;
-  const canClose=()=>!busy&&(editor.value===copiedText||confirm('Close this review and discard the uncopied edits?'));
+  const editor=$('resumeDraft'),editStatus=$('resumeDraftState'),lineStyle=$('resumeLineStyle');
+  let savedText=draft.original,formatted=false,activeLine=null;
+  const readBlocks=()=>[...editor.children].map(line=>({text:line.innerText.replace(/\r\n?/g,'\n').replace(/\u00a0/g,' '),type:line.dataset.type}));
+  const readText=()=>resumeDocumentText(readBlocks());
+  const canClose=()=>!busy&&((readText()===savedText&&!formatted)||confirm('Close this review and discard changes since your last download?'));
   $('close').onclick=()=>{if(canClose())panel.close()};
   panel.oncancel=event=>{if(!canClose())event.preventDefault()};
   const checkDraft=()=>{
-    const changed=editor.value.trim()!==draft.text.trim();
+    const changed=readText().trim()!==draft.text.trim();
     $('reviewAgain').disabled=!changed;
-    editStatus.textContent=changed?'Draft edited. The score above is from your last review.':'Current review matches this draft.';
+    editStatus.textContent=changed?'Document edited. The score is from your last review.':'Current review matches this document.';
   };
-  editor.addEventListener('input',checkDraft);
+  const hasMarker=text=>/^\s*(?:[\u2022\u25aa\u25e6\u2023\u00b7]|[-*]\s)/.test(text);
+  function renderDocument(container,blocks,editing){
+    const highlights=editing?resumeHighlights(blocks,report.findings):[];
+    container.replaceChildren();
+    for(const [index,block] of blocks.entries()){
+      const line=document.createElement('div');
+      line.className='resume-line';
+      line.dataset.type=block.type;
+      line.dataset.marker=hasMarker(block.text);
+      if(editing){
+        line.contentEditable='plaintext-only';
+        line.spellcheck=true;
+        line.setAttribute('role','textbox');
+        line.setAttribute('aria-label','Resume line '+(index+1));
+      }
+      const spans=highlights[index]||[];
+      const boundaries=[...new Set([0,block.text.length,...spans.flatMap(span=>[span.start,span.end])])].sort((a,b)=>a-b);
+      for(let i=0;i<boundaries.length-1;i++){
+        const start=boundaries[i],end=boundaries[i+1];
+        const matching=spans.filter(span=>span.start<=start&&span.end>=end);
+        const content=block.text.slice(start,end);
+        if(matching.length){
+          const mark=document.createElement('mark');
+          mark.textContent=content;
+          mark.dataset.findings=matching.map(span=>span.index).join(' ');
+          mark.title=matching.map(span=>report.findings[span.index].heading).join(' · ');
+          line.append(mark);
+        }else line.append(document.createTextNode(content));
+      }
+      container.append(line);
+    }
+  }
+  function locate(index,quote){
+    renderDocument(editor,readBlocks(),true);
+    const marks=[...editor.querySelectorAll('mark')].filter(mark=>mark.dataset.findings.split(' ').includes(String(index)));
+    const first=marks[0],line=first?.parentElement||editor.firstElementChild;
+    line?.focus();
+    first?.scrollIntoView({block:'nearest'});
+    if(!first){
+      if(quote)editStatus.textContent='The passage is missing or repeated. Edit it directly on the page.';
+      return;
+    }
+    for(const mark of marks)mark.classList.add('resume-evidence-active');
+    const selection=window.getSelection(),range=document.createRange();
+    range.selectNodeContents(first);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  renderDocument(editor,draft.blocks||resumeBlocks(draft.text),true);
+  editor.addEventListener('focusin',event=>{
+    activeLine=event.target.closest('.resume-line');
+    if(activeLine){lineStyle.value=activeLine.dataset.type;lineStyle.disabled=false}
+  });
+  lineStyle.onchange=()=>{
+    if(!activeLine?.isConnected)return;
+    activeLine.dataset.type=lineStyle.value;
+    formatted=true;
+    editStatus.textContent='Formatting updated.';
+  };
+  editor.addEventListener('input',event=>{
+    if(event.target.matches('.resume-line'))event.target.dataset.marker=hasMarker(event.target.innerText);
+    checkDraft();
+  });
   checkDraft();
 
-  function selectPassage(quote){
-    editor.focus();
-    const range=findResumePassage(editor.value,quote);
-    if(!range){
-      editor.setSelectionRange(editor.selectionStart,editor.selectionStart);
-      if(quote)editStatus.textContent='This passage may have changed or occurs more than once. Edit the draft directly.';
-      return null;
-    }
-    editor.setSelectionRange(range.start,range.end);
-    const lineHeight=parseFloat(getComputedStyle(editor).lineHeight)||22;
-    editor.scrollTop=Math.max(0,editor.value.slice(0,range.start).split('\n').length*lineHeight-editor.clientHeight/3);
-    return range;
-  }
-
   report.findings.forEach((finding,i)=>{
-    listen('locateResume'+i,()=>selectPassage(finding.quote));
+    listen('locateResume'+i,()=>locate(i,finding.quote));
     if(!$('applyResume'+i))return;
     listen('applyResume'+i,()=>{
-      const range=selectPassage(finding.quote);
-      if(!range)return;
-      if(editor.value.length-(range.end-range.start)+finding.rewrite.length>editor.maxLength){
-        editStatus.textContent='Shorten the draft to 9,000 characters before applying this wording.';
-        return;
+      const blocks=readBlocks(),text=resumeDocumentText(blocks),range=findResumePassage(text,finding.quote);
+      if(!range){editStatus.textContent='The passage has changed or is repeated. Edit it directly on the page.';return}
+      if(text.length-(range.end-range.start)+finding.rewrite.length>9000){
+        editStatus.textContent='Shorten the document to 9,000 characters before applying this wording.';return;
       }
-      editor.setRangeText(finding.rewrite,range.start,range.end,'select');
+      renderDocument(editor,replaceResumePassage(blocks,range,finding.rewrite),true);
       checkDraft();
     });
   });
-  listen('copyResume',async()=>{
-    const text=editor.value;
-    await navigator.clipboard.writeText(text);
-    copiedText=text;
-    note('Revised resume text copied.');
+  listen('resumeDocx',async()=>{
+    const blocks=readBlocks();
+    const {createResumeDocx}=await import('/resume-export.js');
+    const bytes=await createResumeDocx(blocks);
+    const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));
+    const link=document.createElement('a');
+    link.href=url;link.download=draft.filename+'.docx';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    savedText=resumeDocumentText(blocks);formatted=false;
+    note('Editable Word document downloaded.');
+  });
+  listen('resumePdf',()=>{
+    const printed=document.createElement('div');
+    printed.className='resume-document resume-print-root';
+    renderDocument(printed,readBlocks(),false);
+    document.body.append(printed);
+    document.body.classList.add('printing-resume');
+    const title=document.title;
+    document.title=draft.filename;
+    try{window.print()}
+    finally{document.title=title;printed.remove();document.body.classList.remove('printing-resume')}
   });
   listen('reviewAgain',async()=>{
-    const text=editor.value.trim();
+    const blocks=readBlocks(),text=resumeDocumentText(blocks).trim();
     if(text.length<120||text.length>9000){note('Use a resume between 120 and 9,000 characters.');return}
     if(text===draft.text.trim())return;
-    editor.readOnly=true;
+    const bookmark=readText();
+    editor.inert=true;
     editStatus.textContent='Reviewing your edits…';
-    try{showResume(await call('resume-review',{text,target:draft.target,level:draft.level}),{...draft,text,original:copiedText})}
-    finally{editor.readOnly=false;if(editor.isConnected)checkDraft()}
+    try{showResume(await call('resume-review',{text,target:draft.target,level:draft.level}),
+      {...draft,text,blocks:bookmark===text?blocks:resumeBlocks(text),original:savedText})}
+    finally{editor.inert=false;if(editor.isConnected)checkDraft()}
   });
 }
 
