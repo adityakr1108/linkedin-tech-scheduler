@@ -9,7 +9,7 @@ import {drawVisual,snapshot} from './visual.js';
 import {readStory} from './story.js';
 import {composeMarkup,setupComposer} from './member-composer.js';
 import {firstAvailableDay,nextMonth} from './member-dates.js';
-import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,Menu,Clock3,PenLine} from 'lucide';
+import {ChevronLeft,ChevronRight,LogOut,Plus,CalendarDays,ArrowRight,Sparkles,Trash2,X,Globe,Check,Copy,LockKeyhole,Send,Layers3,ClipboardCheck,CalendarClock,CheckCheck,Archive,Menu,Clock3,PenLine,UserRound} from 'lucide';
 
 const $=id=>document.getElementById(id);
 const app=$('app'), panel=$('panel'), notice=$('notice');
@@ -24,6 +24,9 @@ let month=today.slice(0,7),user='',tag='',posts=[],defaultType='custom',busy=fal
 let memberView='calendar',listPage=0,listRequest=0,memberPlan;
 let emailReady=false,connected=false,ai={status:'approved'};
 const publicStudio=app.dataset.public==='true';
+matchMedia('(max-width:920px)').addEventListener('change',event=>{
+  if(!event.matches)app.querySelector('.menu-open .member-menu-close')?.click();
+});
 const route=location.pathname, incoming=new URLSearchParams(location.hash.slice(1)).get('invite')||'';
 const message=new URLSearchParams(location.search).get('notice');
 const inviteKey='studio-pending-invitation';
@@ -70,26 +73,40 @@ function memberFrame(content,view){
     const [label,glyph]=memberViews[key];
     return '<button type="button" data-view="'+key+'" class="member-nav '+(view===key?'active':'')+'" '+(view===key?'aria-current="page"':'')+'>'+icon(glyph)+label+'</button>';
   };
-  app.innerHTML='<div class="member-shell"><aside class="member-sidebar"><div class="member-links">'+
+  app.innerHTML='<div class="member-shell"><aside class="member-sidebar" id="memberNavigation" aria-label="Studio navigation"><div class="member-sidebar-heading">'+
     '<a class="member-brand" href="/beta"><img src="/mark.svg" width="32" alt="">Studio</a>'+
+    '<button type="button" class="member-menu-close" aria-label="Close navigation">'+icon(X)+'</button></div><div class="member-links">'+
     '<div class="member-channel"><span class="member-li">in</span><span>LinkedIn<small>Personal profile</small></span></div>'+
     '<h4>Workspace</h4><nav aria-label="Workspace">'+['calendar','queue','scheduled','published','all'].map(nav).join('')+'</nav>'+
     '<h4>Tools</h4><nav aria-label="Tools"><button type="button" data-tool="write" class="member-nav">'+icon(Sparkles)+'AI writer</button>'+(publicStudio?'<button type="button" data-tool="resume" class="member-nav">'+icon(ClipboardCheck)+'Resume review</button>':'')+
     '<button type="button" data-tool="schedule" class="member-nav">'+icon(CalendarClock)+'Scheduler</button></nav></div>'+
-    '<button class="member-profile" id="account"><b class="avatar">'+initials()+'</b><span>'+esc(user)+'<small>Member</small></span>'+icon(LogOut)+'</button></aside>'+
-    '<button class="member-shade" aria-label="Close navigation"></button><main class="member-main">'+
-    '<div class="member-crumb"><button class="member-menu" aria-label="Open navigation">'+icon(Menu)+'</button><span>Studio</span>'+icon(ChevronRight)+
+    '<button type="button" class="member-profile" id="account" aria-label="Open my profile"><b class="avatar">'+initials()+'</b><span>'+esc(user)+'<small>Member</small></span>'+icon(UserRound)+'</button></aside>'+
+    '<div class="member-shade" aria-hidden="true"></div><main class="member-main">'+
+    '<div class="member-crumb"><button type="button" class="member-menu" aria-label="Open navigation" aria-controls="memberNavigation" aria-expanded="false">'+icon(Menu)+'</button><span>Studio</span>'+icon(ChevronRight)+
     '<strong>'+memberViews[view][0]+'</strong><small>'+icon(Clock3)+' IST</small></div>'+content+'</main></div>';
   const frame=app.querySelector('.member-shell');
-  app.querySelector('.member-menu').onclick=()=>frame.classList.toggle('menu-open');
-  app.querySelector('.member-shade').onclick=()=>frame.classList.remove('menu-open');
-  $('account').onclick=()=>profile().catch(err=>note(err.message));
+  const sidebar=$('memberNavigation'),menu=frame.querySelector('.member-menu'),close=frame.querySelector('.member-menu-close');
+  const main=frame.querySelector('.member-main');
+  function setMenu(open){
+    if(open===frame.classList.contains('menu-open'))return;
+    frame.classList.toggle('menu-open',open);
+    menu.setAttribute('aria-expanded',String(open));
+    main.inert=open;
+    if(open)close.focus();
+    else if(menu.getClientRects().length)menu.focus();
+  }
+  menu.onclick=()=>setMenu(true);
+  close.onclick=frame.querySelector('.member-shade').onclick=()=>setMenu(false);
+  sidebar.onkeydown=event=>{
+    if(event.key==='Escape')setMenu(false);
+  };
+  $('account').onclick=()=>{setMenu(false);profile().catch(err=>note(err.message))};
   for(const b of app.querySelectorAll('[data-view]'))b.onclick=()=>{
+    setMenu(false);
     if(b.dataset.view!==memberView){listPage=0;showMemberView(b.dataset.view).catch(err=>note(err.message))}
-    else frame.classList.remove('menu-open');
   };
   for(const b of app.querySelectorAll('[data-tool]'))b.onclick=()=>{
-    frame.classList.remove('menu-open');
+    setMenu(false);
     if(b.dataset.tool==='resume')openResume();
     else if(b.dataset.tool==='schedule')openMemberSchedule();
     else {startMemberWriter().catch(err=>note(err.message))}
@@ -203,8 +220,9 @@ function invitations(){
   listen('issue',async()=>{const result=await call('invite');$('link').hidden=false;$('url').value=result.url});
   listen('copy',async()=>{await navigator.clipboard.writeText($('url').value);note('Invitation copied')});
 }
-const status={draft:'Draft',published:'Published',unconfirmed:'Check LinkedIn',sending:'Sending'};
-const postStatus=p=>p.schedule_error?'Needs attention':p.scheduled_at?'Scheduled':status[p.status]||p.status;
+const status={draft:'Draft',scheduled:'Scheduled',published:'Published',unconfirmed:'Check LinkedIn',sending:'Sending',needsAttention:'Needs attention'};
+const postState=p=>p.schedule_error?'needsAttention':p.status==='draft'&&p.scheduled_at?'scheduled':p.status;
+const postStatus=p=>status[postState(p)]||p.status;
 async function calendar(target=month){
   const result=await call('calendar',{month:target});
   sessionStorage.removeItem(inviteKey);
@@ -219,23 +237,34 @@ async function calendar(target=month){
   for(let i=0;i<35||i%7!==0||start.getMonth()+1===Number(month.slice(-2));i++){
     const day=dateKey(start),post=posts.find(p=>p.day===day);
     const rule=!plan.paused&&Date.parse(day+'T'+String(plan.hour).padStart(2,'0')+':00:00+05:30')>Date.now()&&plan.days[start.getDay()];
-    cells+=day.startsWith(month)?'<button data-day="'+day+'" aria-label="'+esc(pretty(day)+' '+(post?.body||'New draft'))+'" class="'+(day===today?'today':'')+'"><b>'+start.getDate()+'</b>'+
-      (post?'<span class="'+post.status+'"><em>'+postStatus(post)+'</em>'+esc(post.body.split('\n')[0])+'</span>':rule?'<span class="planned"><em>Planned</em>'+typeName(rule.topic)+'</span>':'')+'</button>':'<i></i>';
+    const label=post?postStatus(post)+' · '+post.body.split('\n')[0]:rule?'Planned · '+typeName(rule.topic):'New draft';
+    cells+=day.startsWith(month)?'<button data-day="'+day+'" aria-label="'+esc(pretty(day)+' · '+label)+'" class="'+(day===today?'today':'')+'"><b>'+start.getDate()+'</b>'+
+      (post?'<span class="'+postState(post)+'"><em>'+postStatus(post)+'</em>'+esc(post.body.split('\n')[0])+'</span>':rule?'<span class="planned"><em>Planned</em>'+typeName(rule.topic)+'</span>':'')+'</button>':'<i></i>';
     start.setDate(start.getDate()+1);
   }
   const list=posts.map(p=>'<button class="row" data-day="'+p.day+'"><small>'+pretty(p.day)+' · '+typeName(p.topic)+' · '+postStatus(p)+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></button>').join('');
-  memberFrame('<section class="wrap member-calendar">'+(!emailReady?'<div class="member-email-prompt"><span>Set up email sign-in to return with a one-time code.</span>'+btn('setupEmail','Set up email',ArrowRight)+'</div>':'')+
+  const emailDismissal='studio-hide-email-setup:'+tag;
+  memberFrame('<section class="wrap member-calendar">'+(!emailReady&&!sessionStorage.getItem(emailDismissal)?
+    '<div class="member-email-prompt"><span>Set up email sign-in to return with a one-time code.</span>'+btn('setupEmail','Set up email',ArrowRight)+
+    '<button type="button" id="dismissEmailSetup" aria-label="Dismiss email setup reminder">'+icon(X)+'</button></div>':'')+
     '<div class="bar"><div><div class="cal-eyebrow">'+icon(CalendarDays)+' MEMBER WORKSPACE</div><h1>My calendar<span>.</span></h1><p>Plan, review and publish your LinkedIn posts.</p></div>'+
     '<div class="plan-actions">'+btn('planner',plan.paused?'Scheduler · Off':'Scheduler',CalendarDays)+btn('custom','Custom post',PenLine)+btn('create','New post',Plus,'primary')+'</div>'+'</div><div class="layout"><section class="paper"><div class="toolbar"><h2>'+pretty(month+'-01',{month:'long',year:'numeric'})+'</h2><nav>'+
     btn('today','Today')+'<button id="prev" aria-label="Previous month">'+icon(ChevronLeft)+'</button><button id="next" aria-label="Next month">'+icon(ChevronRight)+'</button></nav></div>'+
-    '<div class="grid">'+cells+'</div><div class="cal-legend"><span><i></i> Planned</span><span><i></i> Draft</span><span><i></i> Published</span></div></section><section class="paper agenda"><div class="agenda-head"><div class="cal-eyebrow">'+icon(Layers3)+' MONTHLY AGENDA</div><h2>This month <small>'+posts.length+'</small></h2></div>'+
+    '<div class="grid">'+cells+'</div><div class="cal-legend"><span class="planned"><i></i> Planned</span><span class="draft"><i></i> Draft</span><span class="scheduled"><i></i> Scheduled</span><span class="published"><i></i> Published</span></div></section><section class="paper agenda"><div class="agenda-head"><div class="cal-eyebrow">'+icon(Layers3)+' MONTHLY AGENDA</div><h2>This month <small>'+posts.length+'</small></h2></div>'+
     (list||'<div class="empty">'+icon(CalendarDays)+'<strong>No posts planned yet</strong><p>Choose a date on the calendar or create your first draft.</p></div>')+'</section></div></section>','calendar');
   const move=delta=>{const d=new Date(month+'-01T12:00:00');d.setMonth(d.getMonth()+delta);return calendar(dateKey(d).slice(0,7))};
   listen('prev',()=>move(-1));listen('next',()=>move(1));listen('today',()=>calendar(today.slice(0,7)));
   listen('planner',openMemberSchedule);
   listen('create',()=>startMemberPost(month));
   listen('custom',()=>startMemberPost(month,false,true));
-  if($('setupEmail'))listen('setupEmail',()=>emailSetup());
+  if($('setupEmail')){
+    listen('setupEmail',emailSetup);
+    $('dismissEmailSetup').onclick=event=>{
+      sessionStorage.setItem(emailDismissal,'1');
+      event.currentTarget.closest('.member-email-prompt').remove();
+      $('planner').focus();
+    };
+  }
   for(const b of document.querySelectorAll('[data-day]'))b.onclick=()=>{if(!busy)edit(b.dataset.day,false,posts.find(p=>p.day===b.dataset.day)||null)};
 }
 async function showMemberView(view,page=0){
@@ -250,7 +279,7 @@ async function showMemberView(view,page=0){
     published:'Posts confirmed on your LinkedIn profile.',
     all:'Your saved drafts and publishing history.'
   };
-  const rows=posts.map(p=>'<button type="button" class="member-post" data-id="'+esc(p.id)+'"><span><small>'+pretty(p.day)+' · '+typeName(p.topic)+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></span><em class="member-status '+p.status+'">'+postStatus(p)+'</em>'+icon(ChevronRight)+'</button>').join('');
+  const rows=posts.map(p=>'<button type="button" class="member-post" data-id="'+esc(p.id)+'"><span><small>'+pretty(p.day)+' · '+typeName(p.topic)+'</small><strong>'+esc(p.body.split('\n')[0])+'</strong></span><em class="member-status '+postState(p)+'">'+postStatus(p)+'</em>'+icon(ChevronRight)+'</button>').join('');
   memberFrame('<section class="member-content"><div class="bar"><div><div class="cal-eyebrow">'+icon(memberViews[view][1])+' WORKSPACE</div><h1>'+memberViews[view][0]+'<span>.</span></h1><p>'+descriptions[view]+'</p></div>'+btn('create','New post',Plus,'primary')+'</div>'+
     '<section class="paper member-list"><div class="member-list-head"><h2>Posts</h2><small>'+posts.length+' on this page</small></div>'+
     (rows||'<div class="empty">'+icon(memberViews[view][1])+'<strong>No posts here yet</strong><p>Create a draft to get started.</p></div>')+'</section>'+
