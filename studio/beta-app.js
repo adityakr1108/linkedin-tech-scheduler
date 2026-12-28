@@ -447,13 +447,13 @@ function openResume(){
     $('feedback').textContent='Reading your resume…';
     const file=$('resumeFile').files[0],pasted=$('resumeText').value.trim();
     const target=$('resumeTarget').value,level=$('resumeLevel').value;
-    const source=file?await (await import('/resume-parser.js')).extractResume(file):pasted;
-    if(source.length<120||source.length>9000){note('Use a resume between 120 and 9,000 characters.');return}
-    const blocks=resumeBlocks(source);
+    const document=file?await (await import('/resume-parser.js')).extractResumeDocument(file):{blocks:resumeBlocks(pasted),paper:'a4'};
+    const {blocks,paper}=document;
     const text=resumeDocumentText(blocks);
+    if(text.length<120||text.length>9000){note('Use a resume between 120 and 9,000 characters.');return}
     $('feedback').textContent='Reviewing your resume…';
     const filename=(file?.name||'Resume').replace(/\.(pdf|docx)$/i,'')+'-revised';
-    showResume(await call('resume-review',{text,target,level}),{text,target,level,original:text,blocks,filename});
+    showResume(await call('resume-review',{text,target,level}),{text,target,level,original:text,blocks,filename,paper});
   });
 }
 
@@ -472,7 +472,7 @@ function showResume(report,draft){
     '<div class="resume-finding-actions">'+btn('locateResume'+i,f.quote?'Find in document':'Open document',PenLine)+
     (f.rewrite&&findResumePassage(draft.text,f.quote)?btn('applyResume'+i,'Apply wording',Check):'')+'</div></section>';
   modal('Resume review','<div class="resume-workspace">'+
-    '<section class="resume-report" aria-label="Resume feedback"><section class="resume-score"><div><strong>'+esc(report.score)+'/100</strong>'+
+    '<section class="resume-report" id="resumeReport" aria-label="Resume feedback"><section class="resume-score"><div><strong>'+esc(report.score)+'/100</strong>'+
     '<p>'+esc(report.targetRole)+' · '+esc(report.level)+'</p><small>Current role · '+esc(report.currentRole)+'</small></div>'+
     '<div class="resume-score-split"><span>Resume quality <b>'+esc(report.quality)+'/50</b></span><span>Role and seniority fit <b>'+esc(report.fit)+'/50</b></span></div></section>'+
     '<p class="resume-summary">'+esc(report.summary)+'</p>'+
@@ -485,15 +485,29 @@ function showResume(report,draft){
     '<p>Edit on the page. Highlighted passages link to feedback.</p>'+
     (/[\uFFFD\uE000-\uF8FF]/u.test(draft.text)?'<p>Some characters did not convert cleanly. Check symbols and contact details before downloading.</p>':'')+
     '<div class="resume-format-tools"><label for="resumeLineStyle">Line style</label><select id="resumeLineStyle" disabled>'+
-    '<option value="body">Body text</option><option value="heading">Section heading</option><option value="title">Name or title</option><option value="bullet">Bullet</option></select></div>'+
+    '<option value="body">Body text</option><option value="heading">Section heading</option><option value="title">Name or title</option><option value="contact">Contact line</option><option value="entry">Job or project heading</option><option value="detail">Entry details</option><option value="bullet">Bullet</option></select></div>'+
     '<div class="resume-document-scroll"><div id="resumeDraft" class="resume-document" aria-label="Editable resume page"></div></div>'+
     '<p class="resume-draft-state" id="resumeDraftState" role="status">Current review matches this document.</p>'+
     '<footer>'+btn('resumeDocx','Download DOCX')+btn('resumePdf','Save as PDF')+btn('reviewAgain','Review edits',Sparkles,'primary')+'</footer></section></div>');
   panel.classList.add('resume-workbench');
   panel.scrollTop=0;
+  $('close').insertAdjacentHTML('beforebegin',btn('focusResume','Focus editor',PenLine,'resume-focus-toggle'));
+  const focusToggle=$('focusResume');
+  focusToggle.setAttribute('aria-controls','resumeReport');
+  focusToggle.setAttribute('aria-pressed','false');
+  listen('focusResume',()=>{
+    const focused=panel.classList.toggle('resume-focus');
+    focusToggle.setAttribute('aria-pressed',String(focused));
+    $('resumeReport').hidden=focused;
+    panel.scrollTop=0;
+  });
   const editor=$('resumeDraft'),editStatus=$('resumeDraftState'),lineStyle=$('resumeLineStyle');
   let savedText=draft.original,formatted=false,activeLine=null;
-  const readBlocks=()=>[...editor.children].map(line=>({text:line.innerText.replace(/\r\n?/g,'\n').replace(/\u00a0/g,' '),type:line.dataset.type}));
+  const cleanLine=value=>value.replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
+  const readBlocks=()=>[...editor.children].map(line=>({
+    text:cleanLine(line.dataset.split?[...line.children].map(part=>part.innerText).join('\t'):line.innerText),
+    type:line.dataset.type
+  }));
   const readText=()=>resumeDocumentText(readBlocks());
   const canClose=()=>!busy&&((readText()===savedText&&!formatted)||confirm('Close this review and discard changes since your last download?'));
   $('close').onclick=()=>{if(canClose())panel.close()};
@@ -512,26 +526,38 @@ function showResume(report,draft){
       line.className='resume-line';
       line.dataset.type=block.type;
       line.dataset.marker=hasMarker(block.text);
-      if(editing){
-        line.contentEditable='plaintext-only';
-        line.spellcheck=true;
-        line.setAttribute('role','textbox');
-        line.setAttribute('aria-label','Resume line '+(index+1));
-      }
       const spans=highlights[index]||[];
-      const boundaries=[...new Set([0,block.text.length,...spans.flatMap(span=>[span.start,span.end])])].sort((a,b)=>a-b);
-      for(let i=0;i<boundaries.length-1;i++){
-        const start=boundaries[i],end=boundaries[i+1];
-        const matching=spans.filter(span=>span.start<=start&&span.end>=end);
-        const content=block.text.slice(start,end);
-        if(matching.length){
-          const mark=document.createElement('mark');
-          mark.textContent=content;
-          mark.dataset.findings=matching.map(span=>span.index).join(' ');
-          mark.title=matching.map(span=>report.findings[span.index].heading).join(' · ');
-          line.append(mark);
-        }else line.append(document.createTextNode(content));
-      }
+      const tab=block.text.indexOf('\t');
+      const paint=(element,from,to,label)=>{
+        if(editing){
+          element.contentEditable='plaintext-only';
+          element.spellcheck=true;
+          element.setAttribute('role','textbox');
+          element.setAttribute('aria-label',label);
+        }
+        const relevant=spans.filter(span=>span.start<to&&span.end>from);
+        const boundaries=[...new Set([from,to,...relevant.flatMap(span=>[Math.max(from,span.start),Math.min(to,span.end)])])].sort((a,b)=>a-b);
+        for(let i=0;i<boundaries.length-1;i++){
+          const start=boundaries[i],end=boundaries[i+1];
+          const matching=relevant.filter(span=>span.start<=start&&span.end>=end);
+          const content=block.text.slice(start,end);
+          if(matching.length){
+            const mark=document.createElement('mark');
+            mark.textContent=content;
+            mark.dataset.findings=matching.map(span=>span.index).join(' ');
+            mark.title=matching.map(span=>report.findings[span.index].heading).join(' · ');
+            element.append(mark);
+          }else element.append(document.createTextNode(content));
+        }
+      };
+      const label='Resume line '+(index+1);
+      if(tab>=0){
+        line.dataset.split='true';
+        const left=document.createElement('span'),right=document.createElement('span');
+        paint(left,0,tab,label);
+        paint(right,tab+1,block.text.length,label+' date or location');
+        line.append(left,right);
+      }else paint(line,0,block.text.length,label);
       container.append(line);
     }
   }
@@ -539,7 +565,8 @@ function showResume(report,draft){
     renderDocument(editor,readBlocks(),true);
     const marks=[...editor.querySelectorAll('mark')].filter(mark=>mark.dataset.findings.split(' ').includes(String(index)));
     const first=marks[0],line=first?.parentElement||editor.firstElementChild;
-    line?.focus();
+    const field=first?.closest('[contenteditable]')||line?.querySelector('[contenteditable]')||line;
+    field?.focus();
     first?.scrollIntoView({block:'nearest'});
     if(!first){
       if(quote)editStatus.textContent='The passage is missing or repeated. Edit it directly on the page.';
@@ -584,7 +611,7 @@ function showResume(report,draft){
   listen('resumeDocx',async()=>{
     const blocks=readBlocks();
     const {createResumeDocx}=await import('/resume-export.js');
-    const bytes=await createResumeDocx(blocks);
+    const bytes=await createResumeDocx(blocks,draft.paper);
     const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));
     const link=document.createElement('a');
     link.href=url;link.download=draft.filename+'.docx';link.click();
@@ -595,6 +622,7 @@ function showResume(report,draft){
   listen('resumePdf',()=>{
     const printed=document.createElement('div');
     printed.className='resume-document resume-print-root';
+    printed.dataset.paper=draft.paper||'a4';
     renderDocument(printed,readBlocks(),false);
     document.body.append(printed);
     document.body.classList.add('printing-resume');
@@ -607,11 +635,10 @@ function showResume(report,draft){
     const blocks=readBlocks(),text=resumeDocumentText(blocks).trim();
     if(text.length<120||text.length>9000){note('Use a resume between 120 and 9,000 characters.');return}
     if(text===draft.text.trim())return;
-    const bookmark=readText();
     editor.inert=true;
     editStatus.textContent='Reviewing your edits…';
     try{showResume(await call('resume-review',{text,target:draft.target,level:draft.level}),
-      {...draft,text,blocks:bookmark===text?blocks:resumeBlocks(text),original:savedText})}
+      {...draft,text,blocks,original:savedText})}
     finally{editor.inert=false;if(editor.isConnected)checkDraft()}
   });
 }
