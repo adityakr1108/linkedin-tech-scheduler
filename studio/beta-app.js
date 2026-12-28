@@ -281,6 +281,12 @@ function modal(title,body){
 async function profile(){
   const result=await call('profile');
   const {activity,streak,activeDays,ai:usage,totals,upcoming}=result;
+  const extra=usage.extra;
+  const waiting=extra?.status==='pending',cooldown=extra?.retryAt>Date.now();
+  const canRequest=extra?.available>0&&!waiting&&!cooldown;
+  const extraStatus=waiting?extra.requested+' extra units requested · Waiting for owner approval':
+    extra?.status==='declined'?'Your last request was declined.'+(cooldown?' You can request again 24 hours after the decision.':''):
+    extra?.approved?extra.approved+' extra units approved this month.':'';
   const stats=[['Active days',activeDays],['Current streak',streak+' days'],['Posts published',totals.publish||0],['Scheduled in period',totals['schedule-post']||0]];
   modal('My profile','<div class="memberIdentity"><strong>'+esc(user)+'</strong><small>'+(connected?'LinkedIn connected':'LinkedIn disconnected')+'</small></div>'+
     '<h3>Last 30 days</h3><div class="profile-stats">'+stats.map(([label,value])=>'<div><small>'+label+'</small><strong>'+value+'</strong></div>').join('')+'</div>'+
@@ -289,8 +295,24 @@ async function profile(){
     '<h3>Monthly AI usage</h3><p>'+ (usage.status==='approved'&&usage.allowance!==null?
       esc(usage.used)+' used · '+Math.max(0,usage.allowance-usage.used)+' remaining of '+esc(usage.allowance)+' units':
       usage.status==='approved'?'AI access is enabled.':'AI access · '+esc(aiLabels[usage.status]||'No active approval'))+'</p>'+
-    '<footer>'+btn('profileAccount','Account settings',ArrowRight)+'</footer>');
+    (extraStatus?'<p><small>'+esc(extraStatus)+'</small></p>':'')+
+    '<footer>'+(canRequest?btn('profileExtra','Request extra AI units',Sparkles,'primary'):'')+btn('profileAccount','Account settings',ArrowRight)+'</footer>');
+  if(canRequest)listen('profileExtra',()=>openExtraAI(extra.available));
   listen('profileAccount',account);
+}
+function openExtraAI(available){
+  modal('Request extra AI units','<p>You can request up to '+esc(available)+' more '+(available===1?'unit':'units')+
+    ' this month. Approved units expire when the monthly allowance resets.</p>'+
+    '<label>Extra units<input id="extraUnits" type="number" min="1" max="'+esc(available)+'" step="1" required></label>'+
+    '<label>What do you need them for?<textarea id="extraReason" rows="4" minlength="8" maxlength="500" required placeholder="Tell the owner what you plan to work on."></textarea></label>'+
+    '<footer>'+btn('extraBack','Back to profile',ChevronLeft)+btn('submitExtra','Send request',ArrowRight,'primary')+'</footer>');
+  listen('extraBack',profile);
+  listen('submitExtra',async()=>{
+    if(!$('extraUnits').reportValidity()||!$('extraReason').reportValidity())return;
+    await call('ai-extra-request',{units:$('extraUnits').valueAsNumber,reason:$('extraReason').value});
+    await profile();
+    note('Extra AI usage request sent.');
+  });
 }
 function account(){
   modal('Account','<h2>'+esc(user)+'</h2><p>LinkedIn personal profile · '+privacyLink+'</p>'+
@@ -689,20 +711,26 @@ function decideAI(request,status,reload){
   });
 }
 async function ownerAI(page=0,filter='all'){
-  const {requests,hasMore,counts,budget}=await call('ai-manage',{page,filter});
+  const {requests,hasMore,counts,budget,pendingExtra}=await call('ai-manage',{page,filter});
   if(page&&!requests.length)return ownerAI(page-1,filter);
   const filters=[['all','All',Object.values(counts).reduce((total,count)=>total+count,0)],
+    ['extra','Extra units',pendingExtra],
     ...Object.entries(aiLabels).map(([key,label])=>[key,label,counts[key]||0])];
   const tabs=filters.map(([key,label,count])=>'<button id="ai-filter-'+key+'" aria-pressed="'+(key===filter)+'">'+label+' <span>'+count+'</span></button>').join('');
   const cards=requests.map((r,i)=>{
     const name=r.name||'Member #'+r.number;
     const status=aiLabels[r.status];
+    const allowance=r.allowance+r.extraApproved;
     return '<article class="admin-request"><div class="admin-request-head"><div class="admin-person">'+adminAvatar(name)+
       '<div><h2>'+esc(name)+'</h2><small>Member #'+esc(r.number)+'</small></div></div>'+
       '<span class="session ai-'+r.status+'">'+status+'</span></div>'+
       '<div class="admin-reason"><small>Reason for requesting access</small><p>'+esc(r.reason)+'</p></div>'+
       '<div class="admin-request-meta"><span>'+ (r.status==='pending'?'Requested ':'Updated ')+adminTime(r.updated)+' IST</span>'+
-      '<span>'+ (r.status==='approved'?esc(r.used)+' used · '+Math.max(0,r.allowance-r.used)+' remaining of '+esc(r.allowance)+' units':'')+'</span></div>'+
+      '<span>'+ (r.status==='approved'?esc(r.used)+' used · '+Math.max(0,allowance-r.used)+' remaining of '+esc(allowance)+' units':'')+'</span></div>'+
+      (r.extraRequest?'<div class="admin-reason"><strong>'+esc(r.extraUnits)+' extra '+(r.extraUnits===1?'unit':'units')+
+        ' requested</strong><p>'+esc(r.extraReason)+'</p><small>'+adminTime(r.extraUpdated)+' IST · '+esc(r.extraApproved)+' extra units already approved this month</small>'+
+        '<div class="admin-request-actions">'+btn('declineExtra'+i,'Decline extra units')+
+        btn('approveExtra'+i,'Approve '+r.extraUnits+' '+(r.extraUnits===1?'unit':'units'),Check,'primary')+'</div></div>':'')+
       '<div class="admin-request-actions">'+(r.status==='pending'?btn('declineAI'+i,'Decline'):'')+
         (r.status==='approved'?btn('suspendAI'+i,'Suspend access'):'')+
         btn('approveAI'+i,r.status==='approved'?'Edit allowance':r.status==='suspended'?'Restore AI access':'Approve access',Check,'primary')+'</div></article>';
@@ -710,7 +738,7 @@ async function ownerAI(page=0,filter='all'){
   adminPage('AI access requests','Review member requests and manage monthly AI allowances.',btn('refreshAI','Refresh'),
     '<div class="admin-budget"><strong>Shared AI budget</strong><span>'+budget.remaining+' units remaining · '+budget.used+' of '+budget.limit+' used this month</span></div>'+
     '<div class="admin-list-tools"><nav class="admin-filters" aria-label="Filter AI access requests">'+tabs+'</nav><small>All times in IST</small></div>'+
-    (cards?'<div class="admin-requests">'+cards+'</div>':'<div class="paper empty">'+icon(ClipboardCheck)+'<strong>'+ (filter==='all'?'No AI access requests yet':'No '+aiLabels[filter].toLowerCase()+' requests')+'</strong></div>')+
+    (cards?'<div class="admin-requests">'+cards+'</div>':'<div class="paper empty">'+icon(ClipboardCheck)+'<strong>'+ (filter==='all'?'No AI access requests yet':filter==='extra'?'No pending extra usage requests':'No '+aiLabels[filter].toLowerCase()+' requests')+'</strong></div>')+
     (page||hasMore?'<footer class="admin-pagination">'+btn('aiPrevious','Previous',ChevronLeft)+'<span>Page '+(page+1)+'</span>'+btn('aiNext','Next',ChevronRight)+'</footer>':''));
   listen('refreshAI',()=>ownerAI(page,filter));
   for(const [key] of filters)listen('ai-filter-'+key,()=>ownerAI(0,key));
@@ -721,6 +749,16 @@ async function ownerAI(page=0,filter='all'){
     listen('aiNext',()=>ownerAI(page+1,filter));
   }
   requests.forEach((request,i)=>{
+    if(request.extraRequest){
+      $('approveExtra'+i).disabled=request.extraUnits>budget.remaining;
+      for(const [action,status] of [['approve','approved'],['decline','declined']]){
+        listen(action+'Extra'+i,async()=>{
+          await call('ai-manage',{extraRequest:request.extraRequest,status});
+          await ownerAI(page,filter);
+          note(status==='approved'?'Extra units approved for this month.':'Extra usage request declined.');
+        });
+      }
+    }
     for(const [action,status] of [['approve','approved'],['decline','declined'],['suspend','suspended']]){
       const id=action+'AI'+i;
       if($(id))listen(id,()=>decideAI(request,status,()=>ownerAI(page,filter)));

@@ -5,12 +5,13 @@ import {readFileSync} from 'node:fs';
 import worker from '../worker.js';
 import {defaults} from '../plan.js';
 import {publishMemberDue} from '../member-publishing.js';
+import {reserveAI} from '../ai-access.js';
 
 const origin='https://studio.adityakr1108.tech',month='2027-01',day=month+'-11';
 function setup(t){
   const sql=new DatabaseSync(':memory:');
   t.after(()=>sql.close());
-  for(const file of ['schema.sql','beta.sql','schedules.sql','member-publishing.sql','public-studio.sql','ai-request-notifications.sql'])sql.exec(readFileSync(file,'utf8'));
+  for(const file of ['schema.sql','beta.sql','schedules.sql','member-publishing.sql','public-studio.sql','ai-request-notifications.sql','ai-extra-usage.sql'])sql.exec(readFileSync(file,'utf8'));
   function prepare(q){
     const stmt=sql.prepare(q);
     function bind(...args){
@@ -501,7 +502,7 @@ test('every Studio action enforces the expected session and origin',async t=>{
   const member=await x.login('accessMatrix',null),owner=await admin(x);
   const routes={
     member:['calendar','profile','posts','schedule','save','remove','publish','schedule-post','unschedule',
-      'write','ai-status','ai-request','resume-review','career-facts','logout','disconnect','email-bind-request','email-bind-verify']
+      'write','ai-status','ai-request','ai-extra-request','resume-review','career-facts','logout','disconnect','email-bind-request','email-bind-verify']
       .map(action=>'/beta/'+action),
     owner:[...['invite','members','access','ai-manage'].map(action=>'/beta/'+action),
       ...['list','schedule','generate','image','create','edit','approve','reject','withdraw','run-test-draft'].map(action=>'/api/'+action)]
@@ -752,6 +753,65 @@ test('public email signup queues delivery, permits manual drafts, and requires L
   assert.equal(report.data.strengths.length,1);
   assert.equal((await review()).status,429);
   assert.equal(calls,2);
+});
+
+test('extra AI requests require approval and add at most 20 units for the current month',async t=>{
+  const x=setup(t),queue=[],emails=[],linkedin=globalThis.fetch;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(url!=='https://api.resend.com/emails')return linkedin(url,options);
+    emails.push(JSON.parse(options.body));
+    return Response.json({id:'extra-ai-email'});
+  });
+  Object.assign(x.env,{STUDIO_PUBLIC_SIGNUP:'true',STUDIO_AI_MONTHLY_LIMIT:'9',STUDIO_OWNER:'owner@example.test',
+    STUDIO_OTP_RESEND_KEY:'mock',STUDIO_OTP_FROM:'otp@example.test',OTP_QUEUE:{async send(body){queue.push(body)}}});
+  const member=await x.login('extraMember',null),owner=await admin(x);
+  const manage=data=>x.call('ai-manage',data,owner.cookie);
+  const request=units=>member.act('ai-extra-request',{units,reason:'I need more units to review revisions to my resume.'});
+  const name=x.sql.prepare('SELECT member FROM beta_members').get().member;
+  assert.equal((await request(8)).status,409);
+  x.sql.prepare("INSERT INTO beta_ai_grants VALUES(?,'approved','Original request',3,?)").run(name,Date.now());
+  assert.equal((await request(21)).status,400);
+  assert.equal((await request(1.5)).status,400);
+  assert.equal((await request(8)).status,200);
+  assert.equal((await request(8)).status,409);
+  assert.equal(queue.length,1);
+  const pending=(await manage({filter:'extra'})).data;
+  assert.equal(pending.pendingExtra,1);
+  assert.equal(pending.requests[0].extraUnits,8);
+  const extraRequest=pending.requests[0].extraRequest;
+  assert.equal(queue[0].aiExtraRequest,extraRequest);
+  const message={body:queue[0],ack(){},retry(){assert.fail('Unexpected notification retry')}};
+  await worker.queue({messages:[message]},x.env);
+  await worker.queue({messages:[message]},x.env);
+  assert.equal(emails.length,1);
+  assert.deepEqual(emails[0].to,['owner@example.test']);
+  assert.match(emails[0].html,/8 extra AI units/);
+  assert.match(emails[0].html,/review revisions to my resume/);
+  const approve=extraRequest=>manage({extraRequest,status:'approved'});
+  assert.equal((await member.act('ai-manage',{extraRequest,status:'approved'})).status,401);
+  assert.equal(await reserveAI(x.env,name,4),false);
+  assert.equal(await reserveAI(x.env,name,3),true);
+  assert.equal((await approve(extraRequest)).status,409);
+  x.env.STUDIO_AI_MONTHLY_LIMIT='30';
+  assert.equal((await approve(extraRequest)).status,200);
+  assert.equal((await approve(extraRequest)).status,409);
+  const profile=(await member.act('profile')).data.ai;
+  assert.equal(profile.allowance,11);
+  assert.equal(profile.extra.available,12);
+  assert.equal(await reserveAI(x.env,name,8),true);
+  assert.equal((await request(13)).status,409);
+  assert.equal((await request(12)).status,200);
+  const second=(await manage({filter:'extra'})).data.requests[0].extraRequest;
+  assert.equal((await manage({extraRequest:second,status:'declined'})).status,200);
+  assert.equal((await request(12)).status,409);
+  x.sql.prepare("UPDATE beta_ai_extra_usage SET updated=updated-86400001 WHERE request_id=?").run(second);
+  assert.equal((await request(12)).status,200);
+  const third=(await manage({filter:'extra'})).data.requests[0].extraRequest;
+  assert.equal((await approve(third)).status,200);
+  assert.equal((await request(1)).status,409);
+  assert.equal((await member.act('profile')).data.ai.allowance,23);
+  x.sql.prepare("UPDATE beta_ai_extra_usage SET month='2000-01'").run();
+  assert.equal((await member.act('profile')).data.ai.allowance,3);
 });
 
 test('public LinkedIn signup requires no invitation and starts with no AI grant',async t=>{
