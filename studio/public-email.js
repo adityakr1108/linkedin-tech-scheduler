@@ -5,7 +5,8 @@ const utf=new TextEncoder();
 const minutes=600000;
 const keyPrefix='studio:otp:v1:';
 const challenge='__Host-member-code';
-const cookie=(value,age)=>challenge+'='+value+'; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age='+age;
+const ownerChallenge='__Host-admin-code';
+const cookie=(value,age,name=challenge)=>name+'='+value+'; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age='+age;
 const from64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const to64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
 const bytes=env=>from64(env.BETA_SESSION_KEY.trim());
@@ -103,26 +104,36 @@ export async function publicEmail(req,env,action,data,s,helpers){
   }
 }
 
+export function adminEmail(req,env,action,data,createSession){
+  if(!env.STUDIO_OWNER?.trim())return error('Sign-in has not been configured.',503);
+  const hash=async value=>to64(await crypto.subtle.digest('SHA-256',utf.encode(value)));
+  return publicEmail(req,env,'admin-email-'+action,data,null,{hash,createSession});
+}
+
 async function processEmail(req,env,action,data,s,{hash,createSession,signup}){
   const binding=action.startsWith('email-bind-');
+  const admin=action.startsWith('admin-email-');
+  const cookieName=admin?ownerChallenge:challenge;
+  const purpose=admin?'admin':binding?'bind':'login';
   if(binding&&(!s||s.tag!==data.tag))return error('Sign in again.',401);
   if(action.endsWith('request')){
     const email=typeof data.email==='string'?data.email.trim().toLowerCase():'';
     if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return error('Enter a valid email address.');
-    const profile=data.signup;
+    const profile=admin?null:data.signup;
     if(profile&&(!['name','mobile','role'].every(field=>typeof profile[field]==='string'&&profile[field].trim().length>=2&&profile[field].length<=90)||
        !/^\+?[\d ()-]{7,24}$/.test(profile.mobile)||data.consent!==true))return error('Enter your name, mobile number and role, then confirm the terms.');
-    const emailHash=await step('challenge_key',()=>mac(env,'address:'+email));
-    if(!await step('d1_rate_limit',()=>allow(env.DB,'member-email-ip:'+(req.headers.get('CF-Connecting-IP')||'local'),minutes,20))||
+    const emailHash=await step('challenge_key',()=>mac(env,(admin?'admin-address:':'address:')+email));
+    if(!await step('d1_rate_limit',()=>allow(env.DB,(admin?'admin':'member')+'-email-ip:'+(req.headers.get('CF-Connecting-IP')||'local'),minutes,admin?8:20))||
        !await redis(env,'SET',keyPrefix+'rate:'+emailHash,'1','NX','EX',60))return error('Wait a minute before requesting another code.',429);
     const nonce=random(),id=await hash(nonce),pin=code();
-    const purpose=binding?'bind':'login';
-    const target=binding?s.member:(await step('d1_email_lookup',()=>env.DB.prepare('SELECT member FROM beta_emails WHERE email_hash=?')
+    const target=admin?email===env.STUDIO_OWNER.trim().toLowerCase()&&
+      await step('d1_rate_limit',()=>allow(env.DB,'admin-email-hour',3600000,8)):
+      binding?s.member:(await step('d1_email_lookup',()=>env.DB.prepare('SELECT member FROM beta_emails WHERE email_hash=?')
       .bind(emailHash).first()))?.member;
     if(target||profile){
       const record={emailHash,member:target||'',purpose,secret:await mac(env,'code:'+nonce+pin),attempts:0,
         profile:!target&&profile?await encrypt(env,id,{name:profile.name.trim(),mobile:profile.mobile.trim(),role:profile.role.trim()}):null};
-      const delivery=await encrypt(env,id,{email,pin,binding});
+      const delivery=await encrypt(env,id,{email,pin,binding,admin});
       await redis(env,'EVAL',"redis.call('SET',KEYS[1],ARGV[1],'EX',600); redis.call('SET',KEYS[2],ARGV[2],'EX',600); return 1",
         2,keyPrefix+'code:'+id,keyPrefix+'mail:'+id,JSON.stringify(record),delivery);
       try{await env.OTP_QUEUE.send({id})}catch{
@@ -131,16 +142,23 @@ async function processEmail(req,env,action,data,s,{hash,createSession,signup}){
         return error('Could not queue the code. Try again shortly.',503);
       }
     }
-    return json({ok:true},200,[cookie(nonce,600)]);
+    return json({ok:true},200,[cookie(nonce,600,cookieName)]);
   }
-  const nonce=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)__Host-member-code=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const nonce=(req.headers.get('Cookie')||'').split(';').map(value=>value.trim())
+    .find(value=>value.startsWith(cookieName+'='))?.slice(cookieName.length+1);
   const denied=()=>error('The code is invalid or expired. Request a new code.',401);
-  if(!nonce||typeof data.code!=='string'||!/^\d{8}$/.test(data.code))return denied();
+  if(!/^[a-f0-9]{64}$/.test(nonce||'')||typeof data.code!=='string'||!/^\d{8}$/.test(data.code))return denied();
   const id=await hash(nonce);
   const raw=await redis(env,'EVAL',consume,2,keyPrefix+'code:'+id,keyPrefix+'mail:'+id,
-    binding?'bind':'login',await mac(env,'code:'+nonce+data.code),s?.member||'');
+    purpose,await mac(env,'code:'+nonce+data.code),s?.member||'');
   if(!raw)return denied();
   const row=JSON.parse(raw);
+  if(admin){
+    const address=await mac(env,'admin-address:'+env.STUDIO_OWNER.trim().toLowerCase());
+    if(row.emailHash!==address)return denied();
+    const session=await step('d1_session',createSession);
+    return json({ok:true},200,[session,cookie('',0,cookieName)]);
+  }
   if(binding){
     try{
       const saved=await env.DB.prepare(`INSERT INTO beta_emails(member,email_hash,verified)
@@ -157,6 +175,13 @@ async function processEmail(req,env,action,data,s,{hash,createSession,signup}){
   return session?json({ok:true},200,[session,cookie('',0)]):denied();
 }
 
+export function sendStudioEmail(env,email,{subject,text,html},id){
+  return fetch('https://api.resend.com/emails',{method:'POST',redirect:'manual',
+    signal:AbortSignal.timeout(8000),headers:{authorization:'Bearer '+env.STUDIO_OTP_RESEND_KEY.trim(),
+      'content-type':'application/json','idempotency-key':id},
+    body:JSON.stringify({from:'Studio <'+env.STUDIO_OTP_FROM.trim()+'>',to:[email],subject,text,html})});
+}
+
 export async function deliverOtp(batch,env){
   for(const message of batch.messages){
     const id=message.body?.id;
@@ -165,12 +190,8 @@ export async function deliverOtp(batch,env){
       const mailKey=keyPrefix+'mail:'+id;
       const sealed=await redis(env,'GET',mailKey);
       if(sealed){
-        const {email,pin,binding}=await decrypt(env,id,sealed);
-        const {subject,text,html}=memberOtpEmail(pin,binding);
-        const result=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'manual',
-          signal:AbortSignal.timeout(8000),headers:{authorization:'Bearer '+env.STUDIO_OTP_RESEND_KEY.trim(),
-            'content-type':'application/json','idempotency-key':'studio-otp/'+id},
-          body:JSON.stringify({from:'Studio <'+env.STUDIO_OTP_FROM.trim()+'>',to:[email],subject,text,html})});
+        const {email,pin,binding,admin}=await decrypt(env,id,sealed);
+        const result=await sendStudioEmail(env,email,memberOtpEmail(pin,binding,admin),'studio-otp/'+id);
         if(!result.ok){
           if([400,401,403,422].includes(result.status)){
             await redis(env,'DEL',keyPrefix+'code:'+id,mailKey);

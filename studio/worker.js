@@ -1,6 +1,7 @@
 import {complete} from './writer.js';
 import {beta,cleanBeta} from './beta.js';
-import {deliverOtp} from './public-email.js';
+import {adminEmail,deliverOtp} from './public-email.js';
+import {deliverAIRequests,retryAIRequests} from './ai-request-notifications.js';
 import {readPlan,savePlan} from './schedule-store.js';
 import {defaults,publishAt,draftMinutes} from './plan.js';
 import {draftMembers} from './member-scheduler.js';
@@ -10,7 +11,7 @@ import { validVisual } from './visual.js';
 import { formatPost, instructions } from './post.js';
 import {validType} from './post-types.js';
 import {writeStory,readStory} from './story.js';
-import { owner, login, allow, random, json, error } from './auth.js';
+import { owner, createOwnerSession, logout, allow, random, json, error } from './auth.js';
 
 const ORIGIN='https://studio.adityakr1108.tech';
 const security = {
@@ -123,14 +124,18 @@ export async function content(env,action,data){
 
 async function handle(req,env){
   const url=new URL(req.url);
-  if(url.origin!==ORIGIN)return error('Unknown host',404);
+  const local=String(env.STUDIO_LOCAL_DEV)==='true'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname);
+  if(url.origin!==ORIGIN&&!local)return error('Unknown host',404);
   if(req.method==='GET'||req.method==='HEAD'){
     const path=url.pathname;
-    if(path==='/'||path==='/index.html')return Response.redirect(new URL('/login',url),302);
+    if(path==='/'||path==='/index.html')
+      return env.ASSETS.fetch(new Request(new URL('/home',url),{method:req.method}));
     if(['/login/','/signup/','/admin/','/admin/login/'].includes(path))
       return Response.redirect(new URL(path.slice(0,-1),url),302);
     if(path==='/admin'||path==='/admin/login'){
       const signedIn=Boolean(await owner(req,env));
+      if(signedIn&&path==='/admin/login'&&url.searchParams.get('next')==='ai-requests')
+        return Response.redirect(new URL('/beta/ai-requests',url),302);
       const destination=signedIn?'/admin':'/admin/login';
       if(path!==destination)return Response.redirect(new URL(destination,url),302);
       return env.ASSETS.fetch(new Request(new URL('/',url),{method:req.method}));
@@ -149,12 +154,13 @@ async function handle(req,env){
     if(!await owner(req,env))return error('Sign in to continue.',401);
     return content(env,action,{});
   }
-  if(req.method!=='POST'||req.headers.get('origin')!==ORIGIN||
+  if(req.method!=='POST'||req.headers.get('origin')!==url.origin||
     req.headers.get('content-type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
   if(Number(req.headers.get('Content-Length'))>(action==='approve'?750000:24000))return error('Request too large.',413);
   const data=await req.json().catch(()=>null);
   if(!data||typeof data!=='object'||Array.isArray(data))return error('Invalid request.');
-  if(['request','verify','logout'].includes(action))return login(req,env,action,data);
+  if(action==='logout')return logout(req,env);
+  if(['request','verify'].includes(action))return adminEmail(req,env,action,data,()=>createOwnerSession(env));
   if(!await owner(req,env))return error('Session expired. Sign in again.',401);
   const result=await content(env,action,data);
   if(result.ok&&['schedule','create','edit','approve','reject','withdraw'].includes(action)){
@@ -163,9 +169,17 @@ async function handle(req,env){
   return result;
 }
 export default {
-  queue:deliverOtp,
+  async queue(batch,env){
+    const isAI=message=>Number.isSafeInteger(message.body?.aiRequest)&&message.body.aiRequest>0;
+    await Promise.all([
+      deliverOtp({messages:batch.messages.filter(message=>!isAI(message))},env),
+      deliverAIRequests(batch.messages.filter(isAI),env)
+    ]);
+  },
   async scheduled(event,env){
     if(event.cron==='30 * * * *'){
+      try{await retryAIRequests(env)}catch{console.warn('studio_ai_notification_requeue_failed')}
+      await env.DB.prepare('DELETE FROM studio_auth WHERE expires<=?').bind(Date.now()).run();
       await cleanBeta(env.DB);
       await draftMembers(env,event.scheduledTime);
       await refreshOwnerClock(env);

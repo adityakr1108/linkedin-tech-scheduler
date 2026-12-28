@@ -10,7 +10,7 @@ const origin='https://studio.adityakr1108.tech',month='2027-01',day=month+'-11';
 function setup(t){
   const sql=new DatabaseSync(':memory:');
   t.after(()=>sql.close());
-  for(const file of ['schema.sql','beta.sql','schedules.sql','member-publishing.sql','public-studio.sql'])sql.exec(readFileSync(file,'utf8'));
+  for(const file of ['schema.sql','beta.sql','schedules.sql','member-publishing.sql','public-studio.sql','ai-request-notifications.sql'])sql.exec(readFileSync(file,'utf8'));
   function prepare(q){
     const stmt=sql.prepare(q);
     function bind(...args){
@@ -80,6 +80,7 @@ function setup(t){
 
 test('members can explicitly schedule a reviewed post and it publishes once at its time',async t=>{
   const x=setup(t),member=await x.login('alice');
+  x.env.STUDIO_PUBLIC_SIGNUP='true';
   const at=Math.floor((Date.now()+3600000)/60000)*60000;
   const day=new Date(at+19800000).toISOString().slice(0,10);
   const saved=(await member.act('save',{day,body:'A custom post',mode:'none',topic:'custom'})).data.row;
@@ -87,6 +88,7 @@ test('members can explicitly schedule a reviewed post and it publishes once at i
   assert.equal((await member.act('schedule-post',{...args,confirm:false})).status,400);
   assert.equal((await member.act('schedule-post',args)).status,200);
   const cal=await member.act('calendar',{month:day.slice(0,7)});
+  assert.equal(cal.data.ai.status,'none');
   assert.equal(cal.data.posts[0].scheduled_at,at);
   await publishMemberDue(x.env,at-1);assert.equal(x.sends.length,0);
   await publishMemberDue(x.env,at);await publishMemberDue(x.env,at);
@@ -405,7 +407,7 @@ test('admin screens and scripts require a live owner session even on a direct vi
     for(const path of ['members','invites']){
       const response=await get(path,session);
       assert.equal(response.status,303);
-      assert.equal(response.headers.get('Location'),origin+'/beta');
+      assert.equal(response.headers.get('Location'),origin+'/admin/login');
       assert.equal(response.headers.get('Cache-Control'),'no-store');
     }
     assert.equal((await get('tools.js',session)).status,404);
@@ -547,7 +549,7 @@ test('public email signup queues delivery, permits manual drafts, and requires L
   t.mock.method(globalThis,'fetch',async (url,options)=>{
     if(url==='https://api.resend.com/emails'){
       assert.equal(options.redirect,'manual');
-      assert.match(options.headers['idempotency-key'],/^studio-otp\//);
+      assert.match(options.headers['idempotency-key'],/^studio-(otp|ai-request)\//);
       email=JSON.parse(options.body);
       return Response.json({id:'queued-email'});
     }
@@ -572,6 +574,7 @@ test('public email signup queues delivery, permits manual drafts, and requires L
     return Response.json({result});
   });
   Object.assign(x.env,{STUDIO_PUBLIC_SIGNUP:'true',STUDIO_AI_MONTHLY_LIMIT:'9',
+    STUDIO_OWNER:'owner@example.test',
     UPSTASH_REDIS_REST_URL:'https://redis.example.test',UPSTASH_REDIS_REST_TOKEN:'mock',
     OTP_QUEUE:{async send(value){queue.push(value)}},STUDIO_OTP_RESEND_KEY:'mock',STUDIO_OTP_FROM:'otp@example.test'});
   const requested=await x.call('email-request',{email:'new@example.test',
@@ -598,6 +601,14 @@ test('public email signup queues delivery, permits manual drafts, and requires L
   assert.equal((await act('publish',publish)).status,403);
   assert.equal((await act('write',{notes:'How checkout retries work'})).status,403);
   assert.equal((await act('ai-request',{reason:'Review my resume and plan technical articles.'})).status,200);
+  assert.equal(queue.length,2);
+  assert.deepEqual(Object.keys(queue[1]),['aiRequest']);
+  await worker.queue({messages:[{body:queue[1],ack(){},retry(){assert.fail('Unexpected notification retry')}}]},x.env);
+  assert.deepEqual(email.to,['owner@example.test']);
+  assert.match(email.html,/Example Engineer/);
+  assert.match(email.html,/Review my resume and plan technical articles/);
+  assert.match(email.html,/\/beta\/ai-requests/);
+  assert.equal(x.sql.prepare('SELECT COUNT(*) AS count FROM beta_ai_notifications').get().count,0);
   assert.equal((await act('ai-manage')).status,401);
   assert.equal((await act('save',{id:draft.id,version:draft.version,day,body:'Still allowed to edit while pending',mode:'none'})).status,200);
 
@@ -608,6 +619,11 @@ test('public email signup queues delivery, permits manual drafts, and requires L
   const connected=await x.call('calendar',{month},linked.cookies[1]);
   assert.equal(connected.data.connected,true);
   assert.equal(connected.data.posts[0].id,draft.id);
+  const profile=await x.call('profile',{tag:connected.data.tag},linked.cookies[1]);
+  assert.equal(profile.status,200);
+  assert.equal(profile.data.activity.length,30);
+  assert.equal(profile.data.totals.save,2);
+  assert.equal(profile.data.streak,1);
   const current=connected.data.posts[0];
   const published=await x.call('publish',{...publish,version:current.version,tag:connected.data.tag},linked.cookies[1]);
   assert.equal(published.status,200,JSON.stringify(published.data));
@@ -623,13 +639,24 @@ test('public email signup queues delivery, permits manual drafts, and requires L
   let calls=0;
   x.env.AI={async run(){calls++;return {response:JSON.stringify({
     currentRole:'Backend Developer',targetRole:'Backend Engineer',level:'Mid',ratings:[4,3,3,3,4,2],
+    summary:'The resume shows relevant backend work and needs clearer evidence of scope.',
+    assessments:Array.from({length:6},()=>({reason:'The resume describes checkout work.',quote:'Built a Go service',
+      nextStep:'Explain ownership of the checkout operation.'})),
+    strengths:[{heading:'Concrete implementation',quote:'Built a Go service',why:'Names what was delivered.'},
+      {heading:'Unverifiable claim',quote:'I led ten engineers',why:'This was not in the resume.'}],
     findings:[{heading:'Explain the scope',quote:'Used PostgreSQL transactions and a checkout key to prevent duplicate orders.',
-      issue:'The scope is unclear.',why:'Readers need context.',fix:'Name the operation and write down the failure case.',rewrite:''}]
+      category:5,priority:'high',issue:'The scope is unclear.',why:'Readers need context.',
+      fix:'Name the operation and write down the failure case.',rewrite:''}]
   })}}};
   const review=()=>x.call('resume-review',{text:resume,target:'Backend Engineer',level:'Mid',tag:connected.data.tag},linked.cookies[1]);
   const report=await review();
   assert.equal(report.status,200,JSON.stringify(report.data));
   assert.equal(report.data.score,80);
+  assert.equal(report.data.rubric,'studio-resume-v2');
+  assert.equal(report.data.breakdown.length,6);
+  assert.equal(report.data.breakdown[5].points,10);
+  assert.equal(report.data.findings[0].priority,'high');
+  assert.equal(report.data.strengths.length,1);
   assert.equal((await review()).status,429);
   assert.equal(calls,1);
 });

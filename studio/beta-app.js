@@ -1,3 +1,4 @@
+import {findResumePassage} from './resume-edit.js';
 import {typeName,typeHint,typeOptions} from './post-types.js';
 import {openSchedule} from './schedule-ui.js';
 import {defaults} from './plan.js';
@@ -79,7 +80,7 @@ function memberFrame(content,view){
   const frame=app.querySelector('.member-shell');
   app.querySelector('.member-menu').onclick=()=>frame.classList.toggle('menu-open');
   app.querySelector('.member-shade').onclick=()=>frame.classList.remove('menu-open');
-  $('account').onclick=account;
+  $('account').onclick=()=>profile().catch(err=>note(err.message));
   for(const b of app.querySelectorAll('[data-view]'))b.onclick=()=>{
     if(b.dataset.view!==memberView){listPage=0;showMemberView(b.dataset.view).catch(err=>note(err.message))}
     else frame.classList.remove('menu-open');
@@ -105,7 +106,19 @@ async function startMemberPost(startMonth,writer=false,custom=false){
   note('Choose an available date on the calendar to write a draft.');
 }
 function openMemberSchedule(){
-  if(publicStudio&&ai.status!=='approved'&&memberPlan?.paused){AIRequest();return}
+  modal('Scheduler','<p>Set a publishing time for a post you write and review.</p>'+
+    (connected?btn('scheduleManual','Write a post',PenLine,'primary'):btn('scheduleConnect','Connect LinkedIn',ArrowRight))+
+    '<hr><h3>Recurring AI drafts</h3><p>Prepare drafts for review on selected days.</p>'+
+    (ai.status==='approved'||!memberPlan?.paused?btn('scheduleRecurring','Manage recurring drafts',CalendarClock):btn('scheduleAI','Request AI access',Sparkles))+
+    (publicStudio&&ai.status==='approved'?btn('scheduleFacts','Career facts',ClipboardCheck):''));
+  if(connected)listen('scheduleManual',()=>startMemberPost(month,false,true));
+  else listen('scheduleConnect',account);
+  if($('scheduleRecurring'))listen('scheduleRecurring',openRecurringSchedule);
+  else listen('scheduleAI',AIRequest);
+  if($('scheduleFacts'))listen('scheduleFacts',openCareerFacts);
+}
+function openRecurringSchedule(){
+  panel.close();
   openSchedule(memberPlan,false,async next=>{
     await call('schedule',{plan:next});
     note(next.paused?'Scheduler paused':'Schedule saved');
@@ -285,6 +298,20 @@ function modal(title,body){
   $('close').onclick=()=>{if(!busy)panel.close()};
   panel.oncancel=e=>{if(busy)e.preventDefault()};
 }
+async function profile(){
+  const result=await call('profile');
+  const {activity,streak,activeDays,ai:usage,totals}=result;
+  const stats=[['Active days',activeDays],['Current streak',streak+' days'],['Posts published',totals.publish||0],['Posts scheduled',totals['schedule-post']||0]];
+  modal('My profile','<div class="memberIdentity"><strong>'+esc(user)+'</strong><small>'+(connected?'LinkedIn connected':'LinkedIn disconnected')+'</small></div>'+
+    '<h3>Last 30 days</h3><div class="profile-stats">'+stats.map(([label,value])=>'<div><small>'+label+'</small><strong>'+value+'</strong></div>').join('')+'</div>'+
+    '<div class="profile-activity" aria-label="Daily activity">'+activity.map(day=>'<span class="'+(day.count?'active':'')+'" title="'+day.date+' · '+day.count+' actions" aria-label="'+day.date+' · '+day.count+' actions"></span>').join('')+'</div>'+
+    '<p><small>'+ (totals.save||0)+' draft saves · '+(totals.write||0)+' AI drafts · '+(totals['resume-review']||0)+' resume reviews · IST</small></p>'+
+    '<h3>Monthly AI usage</h3><p>'+ (usage.status==='approved'&&usage.allowance!==null?
+      esc(usage.used)+' used · '+Math.max(0,usage.allowance-usage.used)+' remaining of '+esc(usage.allowance)+' units':
+      usage.status==='approved'?'AI access is enabled.':'AI access · '+esc(aiLabels[usage.status]||'No active approval'))+'</p>'+
+    '<footer>'+btn('profileAccount','Account settings',ArrowRight)+'</footer>');
+  listen('profileAccount',account);
+}
 function account(){
   modal('Account','<h2>'+esc(user)+'</h2><p>LinkedIn personal profile · '+privacyLink+'</p>'+
     '<p>'+(emailReady?'Email sign-in is enabled.':'Verify an email to sign in with a code next time.')+'</p>'+
@@ -408,37 +435,113 @@ function AIRequest(){
 
 function openResume(){
   if(ai.status!=='approved'){AIRequest();return}
-  modal('Resume review','<p>Get a score and concrete fixes for your target role. A review uses <strong>3 AI units</strong>.</p>'+
-    '<p>The original file stays in your browser. Studio sends extracted text to Workers AI after removing common contact details.</p>'+
-    '<label>Resume<input id="resumeFile" type="file" accept=".pdf,.docx"></label>'+
-    '<details><summary>Paste text instead</summary><label>Resume text<textarea id="resumeText" maxlength="9000" rows="5"></textarea></label></details>'+
-    '<label>Target role (optional)<input id="resumeTarget" maxlength="100" placeholder="Use the current role on my resume"></label>'+
-    '<label>Target seniority<select id="resumeLevel"><option value="">Infer from resume</option><option>Entry</option><option>Mid</option><option>Senior</option><option>Lead</option></select></label>'+
-    '<p id="feedback" role="status"></p><footer>'+btn('careerFacts','Approved career facts',ClipboardCheck)+btn('runResume','Review resume',Sparkles,'primary')+'</footer>');
-  listen('careerFacts',openCareerFacts);
+  modal('Resume review','<div class="resume-start"><p>Upload a resume to find what to improve for your next role.</p>'+
+    '<label class="resume-upload">Resume file<input id="resumeFile" type="file" accept=".pdf,.docx"><small>PDF or DOCX · up to 2 MB</small></label>'+
+    '<details><summary>Paste resume text instead</summary><label>Resume text<textarea id="resumeText" maxlength="9000" rows="5"></textarea></label></details>'+
+    '<div class="resume-target-fields"><label>Target role <small>Optional</small><input id="resumeTarget" maxlength="100" placeholder="e.g. Backend Engineer"></label>'+
+    '<label>Target seniority<select id="resumeLevel"><option value="">Infer from resume</option><option>Entry</option><option>Mid</option><option>Senior</option><option>Lead</option></select></label></div>'+
+    '<footer>'+btn('runResume','Review resume',Sparkles,'primary')+'</footer></div>');
+  panel.classList.add('resume-intake');
   listen('runResume',async()=>{
     $('feedback').textContent='Reading your resume…';
     const file=$('resumeFile').files[0],pasted=$('resumeText').value.trim();
     const target=$('resumeTarget').value,level=$('resumeLevel').value;
-    const text=file?await (await import('/resume-parser.js')).extractResume(file):pasted;
-    if(text.length<120){note('Upload a resume or paste at least 120 characters.');return}
-    $('feedback').textContent='Reviewing the resume…';
-    const review=await call('resume-review',{text,target,level});
-    showResume(review);
+    const source=file?await (await import('/resume-parser.js')).extractResume(file):pasted;
+    if(source.length<120||source.length>9000){note('Use a resume between 120 and 9,000 characters.');return}
+    const text=source.replace(/\r\n?/g,'\n');
+    $('feedback').textContent='Reviewing your resume…';
+    showResume(await call('resume-review',{text,target,level}),{text,target,level,original:text});
   });
 }
 
-function showResume(report){
-  modal('Resume review','<section class="resume-score"><strong>'+esc(report.score)+'/100</strong><p>'+
-    esc(report.targetRole)+' · '+esc(report.level)+'</p><small>Current role · '+esc(report.currentRole)+'</small></section>'+
-    '<p>Resume quality '+esc(report.quality)+'/50 · Role fit '+esc(report.fit)+'/50</p>'+
-    '<dl class="resume-breakdown">'+report.breakdown.map(r=>'<div><dt>'+esc(r.label)+'</dt><dd>'+esc(r.points)+'/'+esc(r.max)+'</dd></div>').join('')+'</dl>'+
-    '<h2>What to improve</h2>'+report.findings.map(f=>'<section class="resume-finding"><h3>'+esc(f.heading)+'</h3>'+
-      (f.quote?'<blockquote>'+esc(f.quote)+'</blockquote>':'')+'<p>'+esc(f.issue)+'</p><p><strong>Why it matters</strong> '+esc(f.why)+
-      '</p><p><strong>How to fix it</strong> '+esc(f.fix)+'</p>'+
-      (f.rewrite?'<p><strong>Suggested rewrite</strong> '+esc(f.rewrite)+'</p>':'')+'</section>').join('')+
-    '<footer>'+btn('reviewAgain','Review another resume',ArrowRight)+btn('careerFacts','Approved career facts',ClipboardCheck,'primary')+'</footer>');
-  listen('reviewAgain',openResume);listen('careerFacts',openCareerFacts);
+function showResume(report,draft){
+  const ratings=['Absent','Weak','Partial','Good','Strong'];
+  const blockquote=quote=>quote?'<blockquote>'+esc(quote)+'</blockquote>':'';
+  const category=r=>'<details class="resume-category"><summary><span>'+esc(r.label)+'</span><span>'+esc(r.points)+' / '+esc(r.max)+'</span></summary>'+
+    '<p><strong>'+esc(ratings[r.rating])+'</strong> · '+esc(r.criterion)+'</p><p>'+esc(r.reason)+'</p>'+
+    blockquote(r.quote)+'<p><strong>Next step</strong> '+esc(r.nextStep)+'</p></details>';
+  const finding=(f,i)=>'<section class="resume-finding"><div class="resume-finding-title"><h4>'+esc(f.heading)+'</h4>'+
+    '<span class="resume-priority priority-'+esc(f.priority)+'">'+esc(f.priority)+' priority</span></div><small>'+esc(f.category)+'</small>'+
+    (f.quote?'<div class="resume-evidence"><strong>From your resume</strong>'+blockquote(f.quote)+'</div>':'')+
+    '<p><strong>Problem</strong> '+esc(f.issue)+'</p><p><strong>Why it matters</strong> '+esc(f.why)+'</p>'+
+    '<p><strong>How to fix it</strong> '+esc(f.fix)+'</p>'+
+    (f.rewrite?'<div class="resume-rewrite"><strong>Suggested wording</strong><p>'+esc(f.rewrite)+'</p></div>':'')+
+    '<div class="resume-finding-actions">'+btn('locateResume'+i,f.quote?'Find in draft':'Open draft',PenLine)+
+    (f.rewrite&&findResumePassage(draft.text,f.quote)?btn('applyResume'+i,'Apply wording',Check):'')+'</div></section>';
+  modal('Resume review','<div class="resume-workspace">'+
+    '<section class="resume-report" aria-label="Resume feedback"><section class="resume-score"><div><strong>'+esc(report.score)+'/100</strong>'+
+    '<p>'+esc(report.targetRole)+' · '+esc(report.level)+'</p><small>Current role · '+esc(report.currentRole)+'</small></div>'+
+    '<div class="resume-score-split"><span>Resume quality <b>'+esc(report.quality)+'/50</b></span><span>Role and seniority fit <b>'+esc(report.fit)+'/50</b></span></div></section>'+
+    '<p class="resume-summary">'+esc(report.summary)+'</p>'+
+    '<section class="resume-priorities"><h3>What to fix first</h3>'+report.findings.map(finding).join('')+'</section>'+
+    (report.strengths.length?'<details class="resume-support"><summary>What already works</summary>'+report.strengths.map(item=>'<article class="resume-finding"><h4>'+esc(item.heading)+'</h4>'+
+      blockquote(item.quote)+'<p>'+esc(item.why)+'</p></article>').join('')+'</details>':'')+
+    '<details class="resume-support"><summary>Score breakdown</summary><p class="resume-method">Studio weights six category ratings to score the evidence for your selected role.</p>'+
+    '<div class="resume-categories">'+report.breakdown.map(category).join('')+'</div></details></section>'+
+    '<section class="resume-edit-pane" aria-labelledby="resume-edit-title"><h3 id="resume-edit-title">Your editable draft</h3>'+
+    '<p>Make changes here, then copy the revised text to your resume document.</p>'+
+    '<textarea id="resumeDraft" aria-label="Editable resume text" spellcheck="true" maxlength="9000" rows="18"></textarea>'+
+    '<p class="resume-draft-state" id="resumeDraftState" role="status">Current review matches this draft.</p>'+
+    '<footer>'+btn('copyResume','Copy text',Copy)+btn('reviewAgain','Review edits',Sparkles,'primary')+'</footer></section></div>');
+  panel.classList.add('resume-workbench');
+  panel.scrollTop=0;
+  const editor=$('resumeDraft'),editStatus=$('resumeDraftState');
+  editor.value=draft.text;
+  let copiedText=draft.original;
+  const canClose=()=>!busy&&(editor.value===copiedText||confirm('Close this review and discard the uncopied edits?'));
+  $('close').onclick=()=>{if(canClose())panel.close()};
+  panel.oncancel=event=>{if(!canClose())event.preventDefault()};
+  const checkDraft=()=>{
+    const changed=editor.value.trim()!==draft.text.trim();
+    $('reviewAgain').disabled=!changed;
+    editStatus.textContent=changed?'Draft edited. The score above is from your last review.':'Current review matches this draft.';
+  };
+  editor.addEventListener('input',checkDraft);
+  checkDraft();
+
+  function selectPassage(quote){
+    editor.focus();
+    const range=findResumePassage(editor.value,quote);
+    if(!range){
+      editor.setSelectionRange(editor.selectionStart,editor.selectionStart);
+      if(quote)editStatus.textContent='This passage may have changed or occurs more than once. Edit the draft directly.';
+      return null;
+    }
+    editor.setSelectionRange(range.start,range.end);
+    const lineHeight=parseFloat(getComputedStyle(editor).lineHeight)||22;
+    editor.scrollTop=Math.max(0,editor.value.slice(0,range.start).split('\n').length*lineHeight-editor.clientHeight/3);
+    return range;
+  }
+
+  report.findings.forEach((finding,i)=>{
+    listen('locateResume'+i,()=>selectPassage(finding.quote));
+    if(!$('applyResume'+i))return;
+    listen('applyResume'+i,()=>{
+      const range=selectPassage(finding.quote);
+      if(!range)return;
+      if(editor.value.length-(range.end-range.start)+finding.rewrite.length>editor.maxLength){
+        editStatus.textContent='Shorten the draft to 9,000 characters before applying this wording.';
+        return;
+      }
+      editor.setRangeText(finding.rewrite,range.start,range.end,'select');
+      checkDraft();
+    });
+  });
+  listen('copyResume',async()=>{
+    const text=editor.value;
+    await navigator.clipboard.writeText(text);
+    copiedText=text;
+    note('Revised resume text copied.');
+  });
+  listen('reviewAgain',async()=>{
+    const text=editor.value.trim();
+    if(text.length<120||text.length>9000){note('Use a resume between 120 and 9,000 characters.');return}
+    if(text===draft.text.trim())return;
+    editor.readOnly=true;
+    editStatus.textContent='Reviewing your edits…';
+    try{showResume(await call('resume-review',{text,target:draft.target,level:draft.level}),{...draft,text,original:copiedText})}
+    finally{editor.readOnly=false;if(editor.isConnected)checkDraft()}
+  });
 }
 
 async function openCareerFacts(){
@@ -459,21 +562,72 @@ async function openCareerFacts(){
   });
 }
 
-async function ownerAI(page=0){
-  const {requests}=await call('ai-manage',{page});
-  shell('<article class="paper wrap directory"><h1>AI access requests</h1><p>AI approval is separate from manual posting.</p>'+
-    (requests.length?requests.map((r,i)=>'<section class="resume-finding"><h2>Member #'+esc(r.number)+' · '+esc(r.status)+'</h2><p>'+esc(r.reason)+'</p>'+
-    '<label>Monthly allowance<input id="allowance'+i+'" type="number" min="1" max="500" value="'+esc(r.allowance||20)+'"></label>'+
-    '<footer>'+btn('approveAI'+i,'Approve / update',Check,'primary')+btn('declineAI'+i,'Decline')+btn('suspendAI'+i,'Suspend')+'</footer></section>').join(''):'<p>No requests.</p>')+
-    '<footer>'+btn('aiPrevious','Previous page',ChevronLeft)+btn('aiNext','Next page',ChevronRight)+'</footer></article>','<a href="/beta/members">Members</a>');
-  $('aiPrevious').disabled=page===0;$('aiNext').disabled=requests.length<50;
-  listen('aiPrevious',()=>ownerAI(page-1));listen('aiNext',()=>ownerAI(page+1));
-  requests.forEach((r,i)=>{
-    for(const [prefix,value] of [['approveAI','approved'],['declineAI','declined'],['suspendAI','suspended']]){
-      listen(prefix+i,async()=>{
-        await call('ai-manage',{member:r.member,status:value,updated:r.updated,allowance:value==='approved'?Number($('allowance'+i).value):0});
-        await ownerAI(page);note('AI access updated');
-      });
+const adminTime=value=>value?new Date(value).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}):'—';
+const aiLabels={pending:'Pending',approved:'Approved',declined:'Declined',suspended:'Suspended'};
+const adminNav=current=>[['/beta/members','Members',Layers3],...(publicStudio?[['/beta/ai-requests','AI access',Sparkles]]:[])]
+  .map(([url,label,glyph])=>'<a href="'+url+'"'+(url===current?' aria-current="page"':'')+'>'+icon(glyph)+label+'</a>').join('');
+const adminNavHeader='<a class="owner-back" href="/admin">Owner workspace '+icon(ArrowRight)+'</a>';
+const adminAvatar=name=>'<span class="admin-avatar" aria-hidden="true">'+esc((name||'Member').trim().split(/\s+/).slice(0,2).map(word=>word[0]).join('').toUpperCase())+'</span>';
+function adminPage(title,description,actions,content){
+  shell('<section class="wrap admin-area directory"><nav class="admin-tabs" aria-label="Administration">'+adminNav(route)+'</nav>'+
+    '<div class="admin-heading"><div><h1>'+title+'</h1><p>'+description+'</p></div><div class="admin-actions">'+actions+'</div></div>'+
+    content+'</section>',adminNavHeader);
+}
+function decideAI(request,status,reload){
+  const canGrant=status==='approved';
+  const title=canGrant?(request.status==='approved'?'Update monthly allowance':'Approve AI access'):
+    status==='declined'?'Decline AI access?':'Suspend AI access?';
+  const name=request.name||'Member #'+request.number;
+  modal(title,'<div class="memberIdentity"><strong>'+esc(name)+'</strong><small>Member #'+esc(request.number)+'</small></div>'+
+    (canGrant?'<label for="aiAllowance">Monthly AI allowance</label><input id="aiAllowance" type="number" min="1" max="500" step="1" value="'+esc(request.allowance||20)+'"><p>Choose between 1 and 500 AI units per month.</p>':
+      '<p>'+esc(name)+' will be unable to use AI features. They can still write and publish posts manually.</p>')+
+    '<p id="feedback" role="status"></p><footer>'+btn('cancelAI','Cancel')+btn('confirmAI',title.replace('?',''),canGrant?Check:null,canGrant?'primary':'destructive')+'</footer>');
+  listen('cancelAI',()=>panel.close());
+  listen('confirmAI',async()=>{
+    const input=$('aiAllowance');
+    if(input&&!input.reportValidity())return;
+    await call('ai-manage',{member:request.member,status,updated:request.updated,allowance:input?Number(input.value):0});
+    panel.close();
+    await reload();
+    note(canGrant?(request.status==='approved'?'Monthly allowance updated.':'AI access approved.'):'AI access '+status+'.');
+  });
+}
+async function ownerAI(page=0,filter='all'){
+  const {requests,hasMore,counts,budget}=await call('ai-manage',{page,filter});
+  if(page&&!requests.length)return ownerAI(page-1,filter);
+  const filters=[['all','All',Object.values(counts).reduce((total,count)=>total+count,0)],
+    ...Object.entries(aiLabels).map(([key,label])=>[key,label,counts[key]||0])];
+  const tabs=filters.map(([key,label,count])=>'<button id="ai-filter-'+key+'" aria-pressed="'+(key===filter)+'">'+label+' <span>'+count+'</span></button>').join('');
+  const cards=requests.map((r,i)=>{
+    const name=r.name||'Member #'+r.number;
+    const status=aiLabels[r.status];
+    return '<article class="admin-request"><div class="admin-request-head"><div class="admin-person">'+adminAvatar(name)+
+      '<div><h2>'+esc(name)+'</h2><small>Member #'+esc(r.number)+'</small></div></div>'+
+      '<span class="session ai-'+r.status+'">'+status+'</span></div>'+
+      '<div class="admin-reason"><small>Reason for requesting access</small><p>'+esc(r.reason)+'</p></div>'+
+      '<div class="admin-request-meta"><span>'+ (r.status==='pending'?'Requested ':'Updated ')+adminTime(r.updated)+' IST</span>'+
+      '<span>'+ (r.status==='approved'?esc(r.used)+' used · '+Math.max(0,r.allowance-r.used)+' remaining of '+esc(r.allowance)+' units':'')+'</span></div>'+
+      '<div class="admin-request-actions">'+(r.status==='pending'?btn('declineAI'+i,'Decline'):'')+
+        (r.status==='approved'?btn('suspendAI'+i,'Suspend access'):'')+
+        btn('approveAI'+i,r.status==='approved'?'Edit allowance':r.status==='suspended'?'Restore AI access':'Approve access',Check,'primary')+'</div></article>';
+  }).join('');
+  adminPage('AI access requests','Review member requests and manage monthly AI allowances.',btn('refreshAI','Refresh'),
+    '<div class="admin-budget"><strong>Shared AI budget</strong><span>'+budget.remaining+' units remaining · '+budget.used+' of '+budget.limit+' used this month</span></div>'+
+    '<div class="admin-list-tools"><nav class="admin-filters" aria-label="Filter AI access requests">'+tabs+'</nav><small>All times in IST</small></div>'+
+    (cards?'<div class="admin-requests">'+cards+'</div>':'<div class="paper empty">'+icon(ClipboardCheck)+'<strong>'+ (filter==='all'?'No AI access requests yet':'No '+aiLabels[filter].toLowerCase()+' requests')+'</strong></div>')+
+    (page||hasMore?'<footer class="admin-pagination">'+btn('aiPrevious','Previous',ChevronLeft)+'<span>Page '+(page+1)+'</span>'+btn('aiNext','Next',ChevronRight)+'</footer>':''));
+  listen('refreshAI',()=>ownerAI(page,filter));
+  for(const [key] of filters)listen('ai-filter-'+key,()=>ownerAI(0,key));
+  if($('aiPrevious')){
+    $('aiPrevious').disabled=!page;
+    $('aiNext').disabled=!hasMore;
+    listen('aiPrevious',()=>ownerAI(page-1,filter));
+    listen('aiNext',()=>ownerAI(page+1,filter));
+  }
+  requests.forEach((request,i)=>{
+    for(const [action,status] of [['approve','approved'],['decline','declined'],['suspend','suspended']]){
+      const id=action+'AI'+i;
+      if($(id))listen(id,()=>decideAI(request,status,()=>ownerAI(page,filter)));
     }
   });
 }
@@ -506,7 +660,7 @@ function manageMember(m,page,last,removing=false){
   });
 }
 async function directory(page=0){
-  const tools='<a href="/admin">Owner workspace</a>';
+  const tools=adminNavHeader;
   let result;
   try{result=await call('members',{page})}
   catch(err){
@@ -514,20 +668,19 @@ async function directory(page=0){
     return;
   }
   const {total,signedIn,invitations,revoked=0,members,size}=result;
-  const time=value=>value?new Date(value).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}):'—';
   const stat=(title,n)=>'<section class="paper"><small>'+title+'</small><strong>'+n+'</strong></section>';
   const cell=(title,content)=>'<td data-label="'+title+'">'+content+'</td>';
-  const rows=members.map(m=>'<tr><th scope="row"><strong>'+esc(m.name)+'</strong><small>Member #'+m.number+'</small></th>'+
+  const rows=members.map(m=>'<tr><th scope="row"><div class="admin-person">'+adminAvatar(m.name)+'<div><strong>'+esc(m.name)+'</strong><small>Member #'+m.number+'</small></div></div></th>'+
     cell('Status','<span class="session '+(m.revokedAt?'revoked':m.signedIn?'live':'')+'">'+(m.revokedAt?'Revoked':m.signedIn?'Signed in':'Signed out')+'</span>')+
-    cell('Joined',time(m.joined))+cell('Last sign-in',time(m.lastLogin))+cell('Last activity',time(m.lastSeen))+
+    cell('Joined',adminTime(m.joined))+cell('Last sign-in',adminTime(m.lastLogin))+cell('Last activity',adminTime(m.lastSeen))+
     cell('Published',m.published)+cell('Access','<button class="manage" id="manage-'+m.number+'" aria-label="Manage access for '+esc(m.name)+'">Manage</button>')+'</tr>').join('');
-  shell('<section class="wrap directory"><div class="bar"><div><h1>Members<span>.</span></h1><p>Private beta · All times in India Standard Time</p></div><nav>'+
-    btn('reload','Refresh')+(publicStudio?'<a href="/beta/ai-requests">AI access requests</a> ':'')+'<a class="invite" href="/beta/invites">'+icon(Plus)+' Invite a member</a></nav></div>'+
+  adminPage('Members','Manage workspace access, sessions and invitations.',
+    btn('reload','Refresh')+'<a class="invite" href="/beta/invites">'+icon(Plus)+' Invite a member</a>',
     '<div class="stats">'+stat('Members',total)+stat('Signed in',signedIn)+stat('Access revoked',revoked)+stat('Open invitations',invitations)+'</div>'+
-    '<section class="paper">'+(rows?'<table><thead><tr><th>Member</th><th>Status</th><th>Joined</th><th>Last sign-in</th><th>Last activity</th><th>Published</th><th>Access</th></tr></thead><tbody>'+rows+'</tbody></table>':
-      '<div class="empty">'+icon(LockKeyhole)+'<strong>No members have joined yet</strong><p>Members appear here after they sign in with LinkedIn using an invitation.</p></div>')+'</section>'+
-    (total>size||page?'<footer>'+btn('older','Previous',ChevronLeft)+' Page '+(page+1)+' '+btn('newer','Next',ChevronRight)+'</footer>':'')+
-    '<p class="directory-help">Signed in means a session is still valid. Last activity shows the latest recorded Studio action, rounded to about a minute. Published counts posts confirmed through Studio.</p></section>',tools);
+    '<section class="paper admin-table"><div class="admin-table-heading"><h2>Member directory</h2><small>All times in IST</small></div>'+
+    (rows?'<table><thead><tr><th>Member</th><th>Status</th><th>Joined</th><th>Last sign-in</th><th>Last activity</th><th>Published</th><th>Access</th></tr></thead><tbody>'+rows+'</tbody></table>':
+      '<div class="empty">'+icon(LockKeyhole)+'<strong>No members have joined yet</strong></div>')+'</section>'+
+    (total>size||page?'<footer class="admin-pagination">'+btn('older','Previous',ChevronLeft)+'<span>Page '+(page+1)+'</span>'+btn('newer','Next',ChevronRight)+'</footer>':''));
   listen('reload',()=>directory(page));
   for(const m of members)listen('manage-'+m.number,()=>manageMember(m,page,members.length===1));
   if($('older')){

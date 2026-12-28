@@ -92,7 +92,10 @@ function login(code=false,message=''){
     const value=$('credential').value.trim();
     $('loginError').textContent='';
     try{
-      if(code){await api('verify',{code:value});location.replace('/admin')}
+      if(code){
+        await api('verify',{code:value});
+        location.replace(new URLSearchParams(location.search).get('next')==='ai-requests'?'/beta/ai-requests':'/admin');
+      }
       else{await api('request',{email:value});login(true);$('credential').focus()}
     }catch(err){if($('loginError'))$('loginError').textContent=err.message}
     finally{b.disabled=false}

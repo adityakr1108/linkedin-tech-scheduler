@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Turn project updates and lessons into LinkedIn posts. Write, preview, and schedule in Studio, with optional AI writing and role-based resume feedback.">
+  <title>Studio · Write, preview and publish on LinkedIn</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/home.css">
+  <script src="/home.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/"><img src="/mark.svg" width="32" height="32" alt="">Studio</a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="#workflow">How it works</a><a href="#features">Features</a>
+      </nav>
+      <div class="header-actions"><a href="/login">Sign in</a><a class="button button-dark" href="/signup">Get started</a></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero-stage" aria-labelledby="hero-title">
+    <div class="hero container">
+      <div class="hero-copy">
+        <p class="eyebrow">Your LinkedIn publishing workspace</p>
+        <h1 id="hero-title">Give your work <em>a wider audience.</em></h1>
+        <p class="hero-description">Turn a project launch, a technical lesson, or a career update into a LinkedIn post. Draft it, preview it, and schedule it from one workspace.</p>
+        <div class="hero-actions">
+          <a class="button button-orange" href="/signup">Create a workspace <span aria-hidden="true">↗</span></a>
+          <a class="text-link" href="#workflow">See how it works <span aria-hidden="true">↓</span></a>
+        </div>
+        <p class="hero-note">Start with email or LinkedIn. Manual publishing is available after you connect LinkedIn.</p>
+      </div>
+
+      <div class="hero-demo" aria-label="Interactive Studio preview">
+        <div class="demo-controls" hidden>
+          <button type="button" data-view="draft" aria-pressed="false" aria-controls="demo-draft">Write a draft</button>
+          <button type="button" data-view="schedule" aria-pressed="true" aria-controls="demo-schedule">Plan a week</button>
+          <button type="button" data-view="review" aria-pressed="false" aria-controls="demo-review">Review a resume</button>
+        </div>
+        <div class="workspace">
+          <div class="workspace-shell">
+            <div class="workspace-bar"><img src="/mark.svg" width="20" height="20" alt=""><strong>Studio</strong><span>Workspace preview</span></div>
+            <div class="demo-panel" id="demo-draft" hidden>
+              <div class="demo-editor"><div><p class="workspace-kicker">Post editor</p><h2>Project launch</h2><p class="demo-field-label">Post text</p><div class="demo-field">I shipped the first version of a tool that turns release notes into a readable changelog.</div><span class="demo-tag">Headline cover</span></div><div class="demo-social"><span class="demo-in">in</span><strong>LinkedIn preview</strong><div class="preview-art"><span>PROJECT NOTES</span><b>From release notes to changelog</b></div><small>Desktop and phone previews</small></div></div>
+            </div>
+            <div class="demo-panel" id="demo-schedule">
+              <div class="workspace-content">
+                <aside class="workspace-nav">
+                  <span class="workspace-channel"><b>in</b> LinkedIn</span>
+                  <span class="workspace-current">Calendar</span><span>Review queue</span><span>Scheduled</span><span>Published</span>
+                </aside>
+                <div class="workspace-main">
+                  <p class="workspace-kicker">Publishing calendar</p><h2>Week at a glance</h2>
+                  <div class="workspace-row"><span class="date-tile">MON<strong>14</strong></span><span><b>What I learned shipping v1</b><small>Technical lesson</small></span><span class="state state-draft">Draft</span></div>
+                  <div class="workspace-row"><span class="date-tile">WED<strong>16</strong></span><span><b>A closer look at the launch</b><small>Project update</small></span><span class="state state-scheduled">Scheduled</span></div>
+                  <div class="workspace-row"><span class="date-tile">FRI<strong>18</strong></span><span><b>From idea to first demo</b><small>Portfolio post</small></span><span class="state state-published">Published</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="demo-panel" id="demo-review" hidden>
+              <div class="demo-editor demo-review"><div><p class="workspace-kicker">Example resume review</p><h2>Backend engineer</h2><div class="demo-score"><strong>78</strong><span>out of 100</span></div><span class="demo-tag">Target role match</span></div><div class="demo-feedback"><p class="workspace-kicker">Recommended improvement</p><h3>Show the outcome</h3><p>Describe what your API improved. Include a measured result if you have one.</p><div class="demo-field">Built an inventory API that cut stock reconciliation from two hours to 30 minutes.</div></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    </section>
+
+    <section class="workflow-section" id="workflow" aria-labelledby="workflow-title">
+      <div class="container">
+        <div class="section-intro"><p class="eyebrow">How Studio works</p><h2 id="workflow-title">From a rough idea to a published post.</h2><p>Work through the same steps for a quick update or a planned series.</p></div>
+        <ol class="workflow">
+          <li><h3>Set up your workspace</h3><p>Create an account with an email code or sign in with LinkedIn. If you start with email, connect LinkedIn whenever you are ready to publish.</p></li>
+          <li><h3>Write the first draft</h3><p>Start with a blank editor or use an editable template for a technical lesson, launch, or progress update. Choose a cover or keep the post text-only.</p></li>
+          <li><h3>Review how it looks</h3><p>Check the post text and visual in desktop and phone previews. Save it as a draft if you want to come back to it.</p></li>
+          <li><h3>Publish now or schedule it</h3><p>Approve the exact post and choose when it goes live. Use the calendar to follow drafts, scheduled posts, and published updates.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="features container" id="features" aria-labelledby="features-title">
+      <div class="section-intro"><p class="eyebrow">Workspace features</p><h2 id="features-title">Plan posts and keep track of your progress.</h2></div>
+      <div class="feature-grid">
+        <article class="feature feature-calendar"><p class="feature-type">Publishing</p><h3>Calendar and review queue</h3><p>See what is ready, what is scheduled, and what has gone live. Use the review queue to find drafts that still need your attention.</p><div class="feature-statuses" aria-hidden="true"><span class="state state-draft">Draft</span><span class="state state-scheduled">Scheduled</span><span class="state state-published">Published</span></div></article>
+        <article class="feature"><p class="feature-type">Editor</p><h3>Reusable post templates</h3><p>Start with a structure for a lesson, project launch, or progress update. Adapt the wording, format the text, and preview the attachment before sharing.</p></article>
+        <article class="feature"><p class="feature-type">Approved AI access</p><h3>AI writer and recurring drafts</h3><p>Turn source notes into a draft or set up recurring drafts for selected days. Review the generated post before approving it for publication.</p></article>
+        <article class="feature"><p class="feature-type">Approved AI access</p><h3>Role-based resume review</h3><p>Upload a PDF or DOCX, or paste your resume. Get a score for your target role, specific areas to improve, and suggestions for revising the wording.</p></article>
+        <article class="feature feature-activity"><p class="feature-type">Member profile</p><h3>Activity and AI usage</h3><p>Look back at 30 days of activity, see your streak, and check how much of your monthly AI allowance is left.</p></article>
+      </div>
+    </section>
+
+    <section class="questions container" aria-labelledby="questions-title">
+      <div class="section-intro"><p class="eyebrow">Getting started</p><h2 id="questions-title">Before you create an account.</h2></div>
+      <div class="question-list">
+        <details><summary>Can I use Studio without AI approval?</summary><p>Yes. You can write and preview posts, use templates, and publish or schedule manually after connecting LinkedIn. AI writing, recurring AI drafts, and resume review require approval.</p></details>
+        <details><summary>How do I request AI access?</summary><p>Open AI Writer or Resume Review in your workspace and explain how you plan to use it. The owner reviews the request and sets a monthly allowance if approved.</p></details>
+        <details><summary>Will Studio publish my drafts automatically?</summary><p>A draft stays in Studio until you choose to publish it or confirm the exact post for a scheduled time. Recurring AI drafts are prepared for your review.</p></details>
+        <details><summary>What happens to my resume file?</summary><p>Studio processes the original file in your browser. The extracted text is sent for AI review after Studio removes common contact details. Read the <a href="/beta/privacy">privacy notice</a> for details.</p></details>
+      </div>
+    </section>
+
+    <section class="container final-section" aria-labelledby="final-title">
+      <div><h2 id="final-title">What have you been working on?</h2><p>Put your next project update or lesson into a draft.</p></div>
+      <a class="button button-orange" href="/signup">Write your first post <span aria-hidden="true">↗</span></a>
+    </section>
+  </main>
+
+  <footer class="container site-footer">
+    <a class="brand" href="/"><img src="/mark.svg" width="26" height="26" alt="">Studio</a>
+    <nav aria-label="Footer"><a href="/login">Sign in</a><a href="/beta/privacy">Privacy and terms</a></nav>
+  </footer>
+</body>
+</html>

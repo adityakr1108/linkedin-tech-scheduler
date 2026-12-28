@@ -1,7 +1,7 @@
-export function memberOtpEmail(code,bind=false){
+export function memberOtpEmail(code,bind=false,admin=false){
   if(!/^\d{8}$/.test(code))throw Error('Invalid verification code');
-  const title=bind?'Verify your email':'Sign in to Studio';
-  const intro=bind?'Use this code to enable email sign-in for your Studio workspace.':
+  const title=admin?'Sign in as Studio admin':bind?'Verify your email':'Sign in to Studio';
+  const intro=admin?'Use this code to open the Studio admin workspace.':bind?'Use this code to enable email sign-in for your Studio workspace.':
     'Use this code to sign in to your personal Studio workspace.';
   const html='<!doctype html><html lang="en"><head><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title></head>'+
@@ -16,7 +16,7 @@ export function memberOtpEmail(code,bind=false){
     '<td style="padding-left:11px;color:#18191d;font:bold 24px Arial;letter-spacing:-1px">Studio<span style="color:#ff5b32">.</span></td>'+
     '</tr></table></td></tr>'+
     '<tr><td style="padding:29px 30px 24px">'+
-    '<p style="margin:0 0 10px;color:#9c4129;font:bold 11px Arial;letter-spacing:1.5px;text-transform:uppercase">Member security</p>'+
+    '<p style="margin:0 0 10px;color:#9c4129;font:bold 11px Arial;letter-spacing:1.5px;text-transform:uppercase">' +(admin?'Admin security':'Member security')+'</p>'+
     '<h1 style="margin:0 0 12px;color:#18191d;font:bold 30px/1.2 Arial;letter-spacing:-1px">'+title+'</h1>'+
     '<p style="margin:0 0 22px;color:#50535a;font:16px/1.6 Arial">'+intro+' Enter it in the browser that requested it.</p>'+
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff2ec;border:1px solid #ffd7c8;border-radius:12px">'+
@@ -29,7 +29,7 @@ export function memberOtpEmail(code,bind=false){
     '</td></tr></table></td></tr></table></body></html>';
   return {
     from:{name:'Studio',email:'no-reply@adityakr1108.tech'},
-    subject:bind?'Verify your Studio email':'Your Studio sign-in code',
+    subject:admin?'Your Studio admin sign-in code':bind?'Verify your Studio email':'Your Studio sign-in code',
     text:title+'\n\n'+intro+'\n\nVerification code: '+code+'\n\nExpires in 10 minutes. Enter it only in the browser that requested it. Never share this code. If you didn’t request it, ignore this email.\n\nStudio · studio.adityakr1108.tech',
     html
   };
