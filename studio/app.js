@@ -123,8 +123,9 @@ function render(){
     '<a class="navitem" href="/beta/members">'+icon(Users,17)+'Members</a></nav></div>'+
     '<div class="profile">'+avatar+'<span>Aditya Kumar<small>Owner</small></span>'+square('logout','Sign out',LogOut)+'</div></aside>'+
     '<button aria-label="Close navigation" class="shade" data-do="menu"></button><main class="main"><div class="crumb"><div class="mobileMenu">'+square('menu','Open navigation',Menu)+'</div><span>Studio</span>'+icon(ChevronRight,14)+'<strong>'+views[route][0]+'</strong><div class="tools">'+icon(Clock3,15)+' <span>India Standard Time</span> IST '+square('refresh','Refresh posts',RefreshCw)+'</div></div>'+
-    '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?scheduleLabel():({queue:'Approve each draft before its publishing time (IST).',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Practice reviews expire after one hour and can never publish.'}[route]))+'</p></div>'+
-    '<div class="actions">'+button('generate','Generate with AI',Sparkles,'secondary')+button('new','New post',Plus,'primary')+'</div></header>'+
+    '<section class="workspace"><header><div><h1>'+(calendar?'Publishing calendar':views[route][0])+'</h1><p>'+(calendar?scheduleLabel():({queue:'Approve each draft before its publishing time (IST).',scheduled:'Only these approved versions can go live.',published:'Posts confirmed by LinkedIn.',all:'Your draft and publishing history.',tests:'Generate a private test draft through GitHub Actions. Test drafts expire after one hour.'}[route]))+'</p></div>'+
+    '<div class="actions">'+(route==='tests'?button('test-draft','Run test workflow',FlaskConical,'primary'):
+      button('generate','Generate with AI',Sparkles,'secondary')+button('new','New post',Plus,'primary'))+'</div></header>'+
     (calendar?calendarView():postList())+'</section></main></div>';
   if(!calendar){$('search').oninput=filter;filter()}
 }
@@ -162,7 +163,7 @@ function filter(){
   if(['queue','scheduled'].includes(route))list.reverse();
   $('rows').innerHTML=list.map(p=>'<button class="row" data-do="post:'+esc(p.id)+'">'+
     '<span class="details">'+topicTag(p.topic)+'<strong>'+esc(p.body.slice(0,125))+'</strong><small>'+dateString(p.day,{day:'numeric',month:'short',year:'numeric'})+(p.test?' · Test':' · '+timed(p)+' IST')+' · v'+p.version+'</small></span>'+chip(p)+icon(ChevronRight)+'</button>').join('')||
-    '<div class="empty">'+icon(q?Search:FileText,32)+'<h2>'+(q?'No matches':({queue:'Your queue is clear',scheduled:'No approved posts yet',published:'No publications yet',tests:'No active tests',all:'No posts yet'}[route]))+'</h2><p>'+(q?'Try a different word.':route==='tests'?'Run test-email in GitHub Actions to preview an email.':'Open the calendar to plan your next post.')+'</p>'+button('view:calendar','Open calendar',CalendarDays,'secondary')+'</div>';
+    '<div class="empty">'+icon(q?Search:FileText,32)+'<h2>'+(q?'No matches':({queue:'Your queue is clear',scheduled:'No approved posts yet',published:'No publications yet',tests:'No active tests',all:'No posts yet'}[route]))+'</h2><p>'+(q?'Try a different word.':route==='tests'?'Run a test workflow to create a draft and send a private review email.':'Open the calendar to plan your next post.')+'</p>'+button('view:calendar','Open calendar',CalendarDays,'secondary')+'</div>';
 }
 
 let undoText=null;
@@ -415,6 +416,24 @@ document.addEventListener('click',async e=>{
         plan=(await api('schedule',{plan:next})).plan;
         render();notify(plan.paused?'Scheduler paused':'Schedule saved');
       });
+    }
+    if(action==='test-draft'){
+      panel.className='workflowDialog';
+      panel.innerHTML='<div class="paneltitle"><h2>Run test workflow</h2>'+square('close','Close',X)+'</div>'+
+        '<div class="workflowForm"><p>GitHub Actions creates a test draft here and sends a review email to the owner. The test draft cannot be published.</p>'+
+        '<label>Topic<select id="testWorkflowTopic"><option value="knowledge">Engineering lesson</option><option value="news">Tech news</option></select></label>'+
+        '<p id="testWorkflowStatus" role="status"></p><div class="actions">'+button('dispatch-test','Run workflow',FlaskConical,'primary')+'</div></div>';
+      panel.showModal();
+    }
+    if(action==='dispatch-test'){
+      const state=$('testWorkflowStatus');
+      waiting=true;target.disabled=true;state.textContent='Requesting a GitHub Actions run…';
+      try{
+        await api('run-test-draft',{topic:$('testWorkflowTopic').value});
+        state.textContent='Workflow requested. Refresh Test drafts after the run finishes.';
+        target.remove();
+      }catch(err){state.textContent=err.message;target.disabled=false}
+      finally{waiting=false}
     }
     if(action==='back')login();
     if(action==='menu')document.querySelector('.shell').classList.toggle('showmenu');

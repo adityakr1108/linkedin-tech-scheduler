@@ -114,6 +114,28 @@ test('owner schedule keeps default days and rejects stale or invalid updates',as
   assert.equal((await x.call('schedule',{plan},cookie)).code,409);
 });
 
+test('only the owner can request the fixed private test draft workflow',async t=>{
+  const x=setup(t),{cookie}=await x.signIn();
+  assert.equal((await x.call('run-test-draft',{topic:'news'})).code,401);
+  assert.equal((await x.call('run-test-draft',{topic:'news'},cookie)).code,503);
+  x.env.STUDIO_GITHUB_ACTIONS_TOKEN='test-workflow-token';
+  const dispatch=t.mock.method(globalThis,'fetch',async (url,request)=>{
+    assert.equal(url,'https://api.github.com/repos/adityakr1108/linkedin-tech-scheduler/actions/workflows/linkedin.yml/dispatches');
+    assert.equal(request.method,'POST');
+    assert.equal(request.redirect,'manual');
+    assert.equal(request.headers.authorization,'Bearer test-workflow-token');
+    assert.deepEqual(JSON.parse(request.body),{ref:'main',inputs:{topic:'news',mode:'test-email'}});
+    return new Response(null,{status:204});
+  });
+  assert.equal((await x.call('run-test-draft',{topic:'custom'},cookie)).code,400);
+  assert.equal((await x.call('run-test-draft',{topic:'news'},cookie,'https://example.test')).code,403);
+  const accepted=await x.call('run-test-draft',{topic:'news',mode:'live',ref:'other'},cookie);
+  assert.equal(accepted.code,202);
+  assert.deepEqual(accepted.data,{ok:true});
+  assert.equal((await x.call('run-test-draft',{topic:'news'},cookie)).code,429);
+  assert.equal(dispatch.mock.callCount(),1);
+});
+
 test('authenticates only the owner and only in the requesting browser',async t=>{
   const x=setup(t);
   assert.equal((await x.call('list')).code,401);

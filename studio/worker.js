@@ -70,6 +70,26 @@ async function generate(env,data){
 export async function content(env,action,data){
   const db=env.DB, member=env.STUDIO_MEMBER?.trim();
   if(!member)return error('Profile binding unavailable.',503);
+  if(action==='run-test-draft'){
+    if(!['knowledge','news'].includes(data.topic))return error('Choose an engineering lesson or tech news.');
+    const token=env.STUDIO_GITHUB_ACTIONS_TOKEN?.trim();
+    if(!token)return error('The owner has not configured GitHub Actions dispatch.',503);
+    if(!await allow(db,'owner-test-workflow',60000,1))return error('Wait a minute before running another test.',429);
+    try{
+      const result=await fetch('https://api.github.com/repos/adityakr1108/linkedin-tech-scheduler/actions/workflows/linkedin.yml/dispatches',{
+        method:'POST',redirect:'manual',signal:AbortSignal.timeout(10000),
+        headers:{authorization:'Bearer '+token,accept:'application/vnd.github+json','content-type':'application/json',
+          'x-github-api-version':'2022-11-28','user-agent':'Career-Studio'},
+        body:JSON.stringify({ref:'main',inputs:{topic:data.topic,mode:'test-email'}})
+      });
+      if(result.ok)return json({ok:true},202);
+      console.warn('studio_test_workflow_rejected',result.status);
+      return error('GitHub declined the workflow request. Check the Actions token and workflow settings.',502);
+    }catch{
+      console.warn('studio_test_workflow_request_failed');
+      return error('Studio could not confirm the request. Check GitHub Actions before retrying.',502);
+    }
+  }
   if(action==='schedule')return savePlan(db,member,data.plan);
   if(action==='list'){
     const {results}=await db.prepare('SELECT '+columns+' FROM reviews WHERE member=? AND (test=0 OR deadline>?) ORDER BY day DESC,deadline DESC').bind(member,Date.now()).all();

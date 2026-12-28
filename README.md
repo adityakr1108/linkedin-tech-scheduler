@@ -92,6 +92,8 @@ A claimed row cannot be sent twice. Check the LinkedIn profile if an API call ti
 
 [Run workflow](https://github.com/adityakr1108/linkedin-tech-scheduler/actions/workflows/linkedin.yml) on main. Select knowledge or news, then preview for private output or test-email for a practice email that expires in one hour. Neither option publishes. Test approvals cannot be claimed. The private logs include preview information. Keep this repository private.
 
+The Studio owner can also use **Test drafts → Run test workflow** to request the existing test-email run. Set `STUDIO_GITHUB_ACTIONS_TOKEN` as a production Worker secret using a fine-grained GitHub token restricted to this repository with **Actions: Read and write**. The button dispatches `linkedin.yml` on `main` and keeps the result in the owner’s test workflow. Refresh Test drafts after the run completes.
+
 To pause, disable the workflow and cancel outstanding runs. For an existing approval before the deadline, select Reject. Do not restore an older automatic-publishing workflow.
 
 GitHub [secrets](https://github.com/adityakr1108/linkedin-tech-scheduler/settings/secrets/actions) include GROQ_API_KEY, LINKEDIN_ACCESS_TOKEN and REVIEW_TOKEN. The [variable](https://github.com/adityakr1108/linkedin-tech-scheduler/settings/variables/actions) PUBLISH_AS pins the LinkedIn member ID. Renew your [LinkedIn access token](https://www.linkedin.com/developers/tools/oauth/token-generator) before expiry with openid, profile and w_member_social. Run a preview to confirm the account. Use the [Groq console](https://console.groq.com/keys) to manage the model key.
