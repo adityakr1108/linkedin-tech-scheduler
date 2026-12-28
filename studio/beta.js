@@ -408,7 +408,9 @@ export async function beta(req,env,url){
   if(req.method==='GET'&&(adminPage||['/login','/signup','/beta','/beta/','/beta/privacy'].includes(path))){
     const entry=adminPage?'/beta/tools.js':'/beta.js';
     const title=path==='/signup'?'Create an account · Studio':path==='/login'?'Member sign-in · Studio':'Studio';
-    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><link rel="stylesheet" href="/schedule.css"><script type="module" src="'+entry+'"></script></head><body><main id="app" data-public="'+(env.STUDIO_PUBLIC_SIGNUP==='true'?'true':'false')+'">Opening Studio…</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
+    return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/beta.css"><link rel="stylesheet" href="/schedule.css"><link rel="stylesheet" href="/loading.css"><script type="module" src="'+entry+'"></script></head><body><main id="app" data-public="'+(env.STUDIO_PUBLIC_SIGNUP==='true'?'true':'false')+'">'+
+      '<div class="studio-loading" role="status"><div class="studio-loading-mark"><img src="/mark.svg" alt="" width="32" height="32"></div><span>Loading Studio</span><div class="studio-loading-track" aria-hidden="true"></div></div>'+
+      '</main><dialog id="panel"></dialog><div id="notice" role="status" hidden></div></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
   }
   if(req.method!=='POST'||req.headers.get('Origin')!==url.origin||req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return error('Forbidden',403);
   const action=path.slice(6),size=['publish','schedule-post'].includes(action)?750000:action==='resume-review'?42000:24000;

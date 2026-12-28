@@ -95,6 +95,23 @@ test('members can explicitly schedule a reviewed post and it publishes once at i
   assert.equal(x.sends.length,1);
   assert.equal(x.sends[0].body.specificContent['com.linkedin.ugc.ShareContent'].shareCommentary.text,'A custom post');
 });
+
+test('profile counts older published posts from the same source as the Published page',async t=>{
+  const x=setup(t),member=await x.login('history');
+  const publishedAt=Date.now()-2*86400000;
+  const day=new Date(publishedAt+19800000).toISOString().slice(0,10);
+  const account=x.sql.prepare('SELECT member FROM beta_members').get().member;
+  x.sql.prepare("INSERT INTO beta_posts(id,member,day,body,mode,modified,status) VALUES(?,?,?,?,'none',?,'published')")
+    .run('published-before-tracking',account,day,'A publication from before activity tracking',publishedAt);
+  // Newer databases may have also recorded the same publication in the activity log.
+  x.sql.prepare("INSERT INTO beta_activity(member,day,action,count) VALUES(?,?,'publish',1)").run(account,day);
+  const published=await member.act('posts',{view:'published',page:0});
+  const profile=await member.act('profile');
+  assert.equal(profile.status,200);
+  assert.equal(published.data.posts.length,1);
+  assert.equal(profile.data.totals.publish,1);
+  assert.equal(profile.data.activity.find(item=>item.date===day).count,1);
+});
 test('verified email codes create isolated sessions without LinkedIn sign-in',async t=>{
   const x=setup(t),mail=[];
   x.env.MAIL={send:async message=>mail.push(message)};
@@ -477,6 +494,82 @@ async function admin(x){
   const manage=(m,operation,extra={})=>x.call('access',{number:m.number,ref:m.ref,operation,confirm:true,...extra},cookie);
   return {cookie,list,find,manage};
 }
+
+test('every Studio action enforces the expected session and origin',async t=>{
+  const x=setup(t);
+  x.env.STUDIO_PUBLIC_SIGNUP='true';
+  const member=await x.login('accessMatrix',null),owner=await admin(x);
+  const routes={
+    member:['calendar','profile','posts','schedule','save','remove','publish','schedule-post','unschedule',
+      'write','ai-status','ai-request','resume-review','career-facts','logout','disconnect','email-bind-request','email-bind-verify']
+      .map(action=>'/beta/'+action),
+    owner:[...['invite','members','access','ai-manage'].map(action=>'/beta/'+action),
+      ...['list','schedule','generate','image','create','edit','approve','reject','withdraw'].map(action=>'/api/'+action)]
+  };
+  const request=(path,{session='',site=origin,method='POST',body={}}={})=>worker.fetch(new Request(origin+path,{
+    method,headers:{Origin:site,Cookie:session,'Content-Type':'application/json'},
+    body:method==='POST'?JSON.stringify(body):undefined
+  }),x.env);
+  for(const [required,paths] of Object.entries(routes)){
+    for(const path of paths){
+      const wrongRole=required==='owner'?member.cookie:owner.cookie;
+      assert.equal((await request(path)).status,401,path+' anonymous');
+      assert.equal((await request(path,{session:wrongRole})).status,401,path+' wrong role');
+      assert.equal((await request(path,{session:member.cookie+'; '+owner.cookie,site:'https://example.test'})).status,403,path+' foreign origin');
+      const actual=await request(path,{method:'GET'});
+      if(path==='/beta/members'){
+        assert.equal(actual.status,303,path+' GET');
+        assert.equal(new URL(actual.headers.get('location')).pathname,'/admin/login');
+      }else{
+        assert.equal(actual.status,path==='/api/list'?401:403,path+' GET');
+      }
+    }
+  }
+  const sessionBefore=await request('/beta/profile',{session:member.cookie,body:{tag:member.session.data.tag}});
+  assert.equal(sessionBefore.status,200);
+  assert.equal((await request('/beta/profile',{session:member.cookie,body:{tag:'invalid'}})).status,403);
+  assert.equal((await request('/beta/resume-review',{session:member.cookie,body:{
+    tag:member.session.data.tag,text:'Sample resume details. '.repeat(9),target:'Backend Engineer',level:'Mid'
+  }})).status,403);
+  assert.equal((await request('/beta/start',{body:{consent:true,notice:'directory-v1',connect:true}})).status,401);
+  assert.equal((await request('/beta/start',{body:{consent:true,notice:'directory-v1'}})).status,200);
+  const invalidCallback=await request('/beta/callback',{method:'GET'});
+  assert.equal(invalidCallback.status,303);
+  assert.equal(new URL(invalidCallback.headers.get('location')).searchParams.get('notice'),'expired');
+  assert.ok(invalidCallback.headers.getSetCookie().every(cookie=>cookie.includes('Max-Age=0')));
+  assert.equal(x.sends.length,0);
+});
+
+test('public signup and OTP routes issue no session before verification',async t=>{
+  const x=setup(t);
+  const queued=[];
+  Object.assign(x.env,{STUDIO_PUBLIC_SIGNUP:'true',STUDIO_OWNER:'owner@example.test',
+    UPSTASH_REDIS_REST_URL:'https://redis.example.test',UPSTASH_REDIS_REST_TOKEN:'test-token',
+    STUDIO_OTP_RESEND_KEY:'test-key',STUDIO_OTP_FROM:'otp@example.test',OTP_QUEUE:{async send(body){queued.push(body)}}});
+  x.env.ASSETS={fetch:async()=>new Response('<html>Studio shell</html>')};
+  const request=(path,method='GET',body)=>worker.fetch(new Request(origin+path,{
+    method,headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)
+  }),x.env);
+  for(const path of ['/','/login','/signup','/beta','/beta/privacy','/admin/login'])
+    assert.equal((await request(path)).status,200,path);
+  for(const path of ['/admin','/beta/members','/beta/invites','/beta/ai-requests']){
+    const response=await request(path);
+    assert.ok([302,303].includes(response.status),path);
+    assert.equal(new URL(response.headers.get('location')).pathname,'/admin/login',path);
+  }
+  assert.equal((await request('/beta/tools.js')).status,404);
+  for(const path of ['/beta/email-request','/api/request'])
+    assert.equal((await request(path,'POST',{email:'invalid'})).status,400,path);
+  for(const path of ['/beta/email-verify','/api/verify']){
+    const response=await request(path,'POST',{code:'12345678'});
+    assert.equal(response.status,401,path);
+    assert.deepEqual(response.headers.getSetCookie(),[],path);
+  }
+  const logout=await request('/api/logout','POST',{});
+  assert.equal(logout.status,200);
+  assert.ok(logout.headers.getSetCookie().every(cookie=>cookie.includes('Max-Age=0')));
+  assert.equal(queued.length,0);
+});
 
 test('only the owner can revoke, restore or remove access with explicit confirmation',async t=>{
   const x=setup(t),a=await x.login('one'),owner=await admin(x),m=await owner.find('one');

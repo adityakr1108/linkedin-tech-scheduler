@@ -14,8 +14,19 @@ export async function recordActivity(db,member,action,now){
 
 export async function memberProfile(env,session){
   const now=Date.now();
-  const {results}=await env.DB.prepare('SELECT day,action,count FROM beta_activity WHERE member=? AND day BETWEEN ? AND ?')
-    .bind(session.member,studioDate(now-29*dayMs),studioDate(now)).all();
+  const start=now+19800000-(now+19800000)%dayMs-29*dayMs-19800000;
+  const dates=[studioDate(start),studioDate(now)];
+  const [history,publications,schedules]=await env.DB.batch([
+    env.DB.prepare("SELECT day,action,count FROM beta_activity WHERE member=? AND day BETWEEN ? AND ? AND action<>'publish'")
+      .bind(session.member,...dates),
+    env.DB.prepare(`SELECT date(modified/1000,'unixepoch','+330 minutes') AS day,'publish' AS action,COUNT(*) AS count
+      FROM beta_posts WHERE member=? AND status='published' AND modified BETWEEN ? AND ? GROUP BY day`)
+      .bind(session.member,start,now),
+    env.DB.prepare(`SELECT COUNT(*) AS count FROM beta_publications p JOIN beta_posts d ON d.id=p.post
+      WHERE p.member=? AND p.failure IS NULL AND p.publish_at>? AND d.status='draft' AND d.version=p.version`)
+      .bind(session.member,now)
+  ]);
+  const results=[...history.results,...publications.results];
   const totals={}, days=new Map();
   for(const {day,action,count} of results){
     totals[action]=(totals[action]||0)+count;
@@ -27,5 +38,5 @@ export async function memberProfile(env,session){
   });
   let streak=0;
   for(let i=activity.at(-1).count?29:28;i>=0&&activity[i].count;i--)streak++;
-  return json({activity,activeDays:days.size,streak,totals,ai:await aiStatus(env,session.member)});
+  return json({activity,activeDays:days.size,streak,totals,upcoming:schedules.results[0]?.count||0,ai:await aiStatus(env,session.member)});
 }
